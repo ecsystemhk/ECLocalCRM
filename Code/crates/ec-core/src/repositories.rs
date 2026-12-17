@@ -5159,7 +5159,7 @@ impl SqliteDal {
         let target_str = target_path.to_string_lossy().to_string();
         let vacuum_path = target_str.replace('\\', "/").replace('\'', "''");
         let vacuum_sql = format!("VACUUM INTO '{}'", vacuum_path);
-        sqlx::raw_sql(&vacuum_sql)
+        sqlx::raw_sql(sqlx::AssertSqlSafe(vacuum_sql))
             .execute(&self.pool)
             .await?;
         if !target_path.exists() {
@@ -6083,7 +6083,7 @@ impl SupportCaseRepository for SqliteDal {
         }
         sql.push_str(" ORDER BY c.updated_at DESC, c.id DESC");
 
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
         if let Some(cid) = filter.client_id {
             query = query.bind(cid);
         }
@@ -8014,7 +8014,7 @@ impl OtherIncomeRepository for SqliteDal {
 
         let prefs = self.get_preferences().await?;
         let primary_cur = prefs.default_currency.trim().to_uppercase();
-        let mut q = sqlx::query(&sql);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql));
         if let Some(cid) = client_id {
             q = q.bind(cid);
         }

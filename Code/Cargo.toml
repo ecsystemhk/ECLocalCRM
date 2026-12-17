@@ -17,7 +17,7 @@ repository = "https://github.com/ecsystemhk/ECLocalCRM"
 tokio = { version = "1.40", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "derive", "chrono", "rust_decimal"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite", "macros", "derive", "chrono", "rust_decimal"] }
 rust_decimal = { version = "1.36", features = ["serde", "serde-with-str"] }
 rust_decimal_macros = "1.36"
 chrono = { version = "0.4", features = ["serde"] }
@@ -29,4 +29,4 @@ clap = { version = "4.5", features = ["derive"] }
 axum = { version = "0.7", features = ["json"] }
 tower-http = { version = "0.5", features = ["cors"] }
 async-trait = "0.1"
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
+zip = { version = "9.9", default-features = false, features = ["deflate"] }

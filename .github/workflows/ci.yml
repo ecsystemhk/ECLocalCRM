@@ -47,9 +47,7 @@ jobs:
 
       - name: Run cargo audit
         working-directory: Code
-        # RUSTSEC-2023-0071 (`rsa`) is pulled transitively by sqlx-macros for unused sqlx-mysql;
-        # ECLocalCRM compiles and runs SQLite (`sqlite`) exclusively.
-        run: cargo audit --ignore RUSTSEC-2023-0071
+        run: cargo audit
 
       - name: Run ec-core tests (default features)
         working-directory: Code

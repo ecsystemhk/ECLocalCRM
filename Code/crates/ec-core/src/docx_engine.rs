@@ -46,7 +46,10 @@ impl DocxTemplateEngine {
             let mut entry = archive
                 .by_index(i)
                 .map_err(|e| CrmError::Validation(e.to_string()))?;
-            let name = entry.name().to_string();
+            let name = entry
+                .name()
+                .map_err(|e| CrmError::Validation(e.to_string()))?
+                .to_string();
             if name.starts_with("word/") && name.ends_with(".xml") {
                 let mut xml = String::new();
                 if entry.read_to_string(&mut xml).is_ok() {
@@ -240,7 +243,10 @@ impl DocxTemplateEngine {
             let mut entry = archive
                 .by_index(i)
                 .map_err(|e| CrmError::Validation(e.to_string()))?;
-            let name = entry.name().to_string();
+            let name = entry
+                .name()
+                .map_err(|e| CrmError::Validation(e.to_string()))?
+                .to_string();
 
             let mut buf = Vec::new();
             entry.read_to_end(&mut buf)?;
