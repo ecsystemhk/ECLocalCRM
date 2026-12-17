@@ -1,18 +1,13 @@
-## ECLocalCRM v1.0.0 (Open Core Community Edition)
+## ECLocalCRM v1.0.1 (Open Core Community Edition)
 
 **ECLocalCRM** is a local-first, privacy-first desktop CRM, billing, and document management application for IT consultancies, software agencies, and retainer-based service SMEs — built with **Tauri 2.x**, **React + TypeScript**, **Rust**, and **SQLite (WAL mode)**.
 
-All databases, templates, attachments, and generated `.docx` / `.pdf` files stay strictly on your local machine with zero telemetry; offline by default, with network access used only for optional, user-initiated LibreOffice Portable downloads (SHA-256 verified) and Domain/SSL expiry lookups. (`HKD` is the default currency and can be changed anytime in **Settings → Documents & Numbering**.)
-
-### Highlights
-- **Client Directory & 360° Hub:** Customer profiles, optional Customer NOs, project scopes, visibility filters, and a 2-step staged attachments vault (contracts, NDAs, POs, payment proofs).
-- **Document Studio (Quotations, Invoices & Receipts):** Live A4 preview, revision lineage (`2026_0001` → `2026_0001a`), 1-click Quotation-to-Invoice conversion, partial/full payment recording, and Official Receipt generation.
-- **Word (`.dotx` / `.docx`) Template Engine & Smart PDF Compilation:** Customizable `{{...}}` placeholders and multi-tier PDF compilation (MS Word COM, LibreOffice CLI / Portable, or WebView2 print fallback).
-- **Configurable Numbering Pattern Engine:** Custom formats (e.g. `Q#YYYY-XXXXX`, `INV#YYYY-XXXX`, `REC#YYYY-XXXX`) with Yearly, Monthly, or Continuous sequence resets.
-- **Recurring Maintenance (MA) & Retainer Engine:** Monthly, Yearly, and multi-year schedules with bill-ready alerts, 1-click invoice generation, and accurate Recurring MA vs. Project/Man-Day revenue breakdown (including recurring-schedule invoices and monthly retainer fee items).
-- **Man-Day Service Quotas & Support Cases:** Prepaid man-day packages with `rust_decimal` FIFO deductions, overage tracking, and Support Cases with threaded correspondence, screenshots, and effort logging.
-- **Domain, SSL & Web Hosting Expiry Ledger (`it-pack`):** Track domain, SSL, and hosting expirations with `+1 Yr` renewal actions and live TLS/SSL probing.
-- **Bilingual UI (`EN` / `繁體中文`) & Headless CLI (`ec-crm`):** Instant language switching and deterministic CLI automation (`--json`, `--dry-run`) running concurrently with the GUI via SQLite WAL mode.
+### What's New in v1.0.1
+- **PowerShell Hardening (Word-to-PDF, Outlook Draft & SSL Probe):** All file paths, email fields, and host lists are now passed strictly via process environment variables rather than interpolated into PowerShell scripts, preventing breakage or injection from curly apostrophes (`’`) or special characters in client names and paths.
+- **Rust & Frontend Dependency Security Upgrades (`cargo audit` & `npm audit` — 0 Vulnerabilities):**
+  - Upgraded `sqlx` (`0.9.1`), `libsqlite3-sys` (`0.40.0`), `zip` (`9.9.0`), and `serde_json` (`1.0.157`).
+  - Upgraded `vite` (`8.4.4`), `i18next` (`27.2.13`), `react-i18next` (`18.0.3`), and minor/patch frontend packages.
+- **CI & Supply-Chain Hardening:** Pinned all GitHub Actions to commit SHAs on Node 24-native action releases, enabled grouped monthly Dependabot updates, and attached `SHA256SUMS.txt` checksums alongside the portable Windows archive.
 
 ### Included in Portable Archive
 - `EC Local CRM.exe` — Windows 10/11 (x64) Desktop Application

@@ -1392,24 +1392,22 @@ impl PdfConverterEngine {
             pdf_path.to_string_lossy().to_string()
         };
 
-        let ps_script = format!(
-            "$ErrorActionPreference='Stop'; \
+        const PS_WORD_TO_PDF: &str = "$ErrorActionPreference='Stop'; \
              $word = New-Object -ComObject Word.Application; \
              $word.Visible = $false; \
              $word.DisplayAlerts = 0; \
-             try {{ \
-               $doc = $word.Documents.Open('{}', $false, $true); \
-               $doc.ExportAsFixedFormat('{}', 17); \
+             try { \
+               $doc = $word.Documents.Open($env:EC_CRM_WORD_DOCX_PATH, $false, $true); \
+               $doc.ExportAsFixedFormat($env:EC_CRM_WORD_PDF_PATH, 17); \
                $doc.Close($false); \
-             }} finally {{ \
+             } finally { \
                $word.Quit(); \
-             }}",
-            abs_docx.replace('\'', "''"),
-            abs_pdf.replace('\'', "''")
-        );
+             }";
 
         let mut cmd = Command::new("powershell");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", &ps_script]);
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", PS_WORD_TO_PDF])
+            .env("EC_CRM_WORD_DOCX_PATH", &abs_docx)
+            .env("EC_CRM_WORD_PDF_PATH", &abs_pdf);
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
