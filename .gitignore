@@ -1,0 +1,55 @@
+# Dependencies
+node_modules/
+**/node_modules/
+target/
+**/target/
+
+# Build & Test Artifacts
+dist/
+**/dist/
+build/
+**/build/
+Publish/
+**/Publish/
+Private/
+**/Private/
+*.exe
+*.dll
+*.pdb
+*.msi
+playwright-report/
+**/playwright-report/
+test-results/
+**/test-results/
+.playwright-artifacts/
+blob-report/
+
+# Local Databases & Vault Storage (Confidential / Ephemeral)
+data/
+**/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+
+# Custom Extensions (Detachable Layer for client-specific overrides)
+custom_extensions.json
+**/custom_extensions.json
+
+# Internal Assets, AI Planning Specs & Interim Phase Tests
+Materials/
+.agents/
+Code/frontend/tests/phase*.spec.ts
+Code/frontend/tests/capture-mkt-screenshots.spec.ts
+
+# Environment & OS files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.bak

@@ -1,0 +1,155 @@
+{
+  "title": "本機整合中心",
+  "subtitle": "本機優先桌面橋接 · Outlook COM 電郵草稿、域名及 SSL 到期監測與 WhatsApp 跟進",
+  "tabs": {
+    "overview": "所有本機整合工具",
+    "sectorPacks": "行業專屬擴充套件",
+    "outlook": "Outlook 電郵草稿",
+    "ssl": "域名、SSL 及託管監測",
+    "whatsapp": "WhatsApp 快速跟進"
+  },
+  "kpi": {
+    "enabledConnectors": "已啟用本機工具",
+    "enabledSub": "運作中之桌面整合",
+    "sslMonitored": "監測中域名及 SSL",
+    "sslSub": "生效中之定期維護 (MA) 站點",
+    "sslAlerts": "SSL / 域名到期預警",
+    "sslAlertsSub": "30 日內即將到期",
+    "privacyMode": "私隱與網絡模式",
+    "privacyModeVal": "100% 本機優先",
+    "privacySub": "零第三方雲端追蹤"
+  },
+  "providers": {
+    "outlook": {
+      "name": "Microsoft Outlook 桌面電郵整合 (COM / MAPI)",
+      "desc": "一鍵於 Outlook 建立電郵草稿，自動夾附報價單／發票／收據 PDF 及中英雙語內文。"
+    },
+    "domain_ssl": {
+      "name": "域名及 SSL 憑證到期監測器",
+      "desc": "針對所有定期維護 (MA) 合約執行本機 TLS 憑證及域名到期檢測，提供 30 日續期預警。"
+    },
+    "whatsapp": {
+      "name": "WhatsApp Business 快速跟進助手",
+      "desc": "自動產生禮貌得體之中英雙語付款及報價跟進訊息，一鍵開啟 WhatsApp。"
+    }
+  },
+  "status": {
+    "enabled": "已啟用",
+    "disabled": "已停用",
+    "lastRun": "上次使用",
+    "ready": "就緒 (免設定)"
+  },
+  "actions": {
+    "enable": "啟用",
+    "disable": "停用",
+    "openTool": "開啟工具"
+  },
+  "ssl": {
+    "title": "域名及 SSL 憑證到期監測器",
+    "desc": "針對所有已設定域名之定期維護 (MA) 合約執行即時 TLS 憑證握手檢測及域名到期日檢查。",
+    "probeBtn": "執行即時 SSL 及域名檢測",
+    "probing": "正在檢測端點...",
+    "colClient": "客戶",
+    "colAgreement": "MA 合約",
+    "colDomain": "域名 / 端點",
+    "colSslExpiry": "SSL 到期日",
+    "colDomainExpiry": "域名到期日",
+    "colDaysRemaining": "剩餘日數",
+    "colStatus": "健康狀態",
+    "daysLeft": "{{days}} 日",
+    "statusHealthy": "正常",
+    "statusExpiringSoon": "即將到期",
+    "statusExpired": "已過期 / 危急",
+    "statusUnconfigured": "未設定域名",
+    "emptyHint": "請點擊「執行即時 SSL 及域名檢測」以檢查所有定期維護 (MA) 站點。"
+  },
+  "outlook": {
+    "title": "Microsoft Outlook 一鍵電郵草稿產生器",
+    "desc": "可發送一般電郵予客戶或專案負責人，或選擇任何報價單、發票或收據以自動編譯並夾附 PDF 於 Outlook 開啟草稿。",
+    "selectClient": "選擇客戶",
+    "selectProject": "專案範圍",
+    "projectGeneral": "— 一般聯絡 (客戶主要聯絡人) —",
+    "selectDoc": "選擇單據（選填）",
+    "noDocOption": "— 不指定單據 (一般客戶／專案聯絡訊息) —",
+    "recipient": "收件人電郵",
+    "recipientPlaceholder": "自動從專案負責人或客戶電郵帶入",
+    "subject": "電郵主旨",
+    "subjectPlaceholder": "自動根據範本產生",
+    "body": "電郵內文",
+    "bodyPlaceholder": "自動根據範本產生",
+    "draftBtn": "編譯 PDF 並於 Outlook 開啟草稿",
+    "draftGenericBtn": "於 Outlook 開啟電郵草稿",
+    "drafting": "正在啟動 Outlook..."
+  },
+  "whatsapp": {
+    "title": "WhatsApp Business 快速跟進訊息產生器",
+    "desc": "可發送一般訊息予客戶或專案負責人，或選擇發票／報價單以產生付款提醒或報價跟進訊息。",
+    "selectClient": "選擇客戶",
+    "selectProject": "專案範圍",
+    "projectGeneral": "— 一般聯絡 (客戶主要聯絡人) —",
+    "selectDoc": "選擇單據（選填）",
+    "noDocOption": "— 不指定單據 (一般客戶／專案聯絡訊息) —",
+    "phone": "收件人 WhatsApp / 手提電話號碼",
+    "phonePlaceholder": "例如：85291234567",
+    "preview": "訊息內容（可直接編輯）",
+    "copyBtn": "複製訊息",
+    "copied": "已複製！",
+    "openWaBtn": "於 WhatsApp 開啟"
+  },
+  "messages": {
+    "toggleSaved": "整合狀態已更新。",
+    "packUpdated": "模組化擴充套件設定已儲存至 custom_extensions.json。"
+  },
+  "packs": {
+    "title": "模組化擴充套件 (與 EC Core 通用核心分離)",
+    "subtitle": "保持 EC Core 100% 通用架構以供開源發布，並透過 custom_extensions.json 載入行業專屬擴充功能。",
+    "coreBadge": "EC Core (通用中小企核心)",
+    "itPackBadge": "IT 行業擴充包",
+    "itPackTitle": "IT 服務行業擴充套件 (IT Industry Pack)",
+    "itPackDesc": "為定期維護 (MA) 加入「域名及 SSL 憑證到期監測器」及雲端／網頁託管商選項（Azure、AWS、GCP、Cloudflare、DigitalOcean 等）。"
+  },
+  "sectorPacks": {
+    "sectionTitle": "行業專屬擴充套件 (模組化垂直行業方案)",
+    "sectionSubtitle": "建基於本機優先 ECLocalCRM 核心引擎之各行業專屬工作流擴充包。",
+    "badgeIncludedFree": "開源核心版免費內置",
+    "badgeEnterprise": "ECLocalCRM 企業版專屬",
+    "statusActiveFree": "已啟用 (開源核心示範套件)",
+    "statusEnterpriseOnly": "於企業版提供",
+    "statusEnterpriseUnlocked": "企業版已解鎖",
+    "exploreEnterpriseBtn": "了解企業版方案",
+    "bannerTitle": "需要公司成本及現金流預測、行業專屬套件或多用戶區域網絡 (LAN) 協作？",
+    "bannerDesc": "ECLocalCRM 企業版解鎖「公司成本與支出台帳」（含薪酬彙總及現金流跑道預測）、垂直行業工作流、會計審計包 ZIP 匯出、客戶人日服務月結單 PDF 及團隊多機協作功能。",
+    "items": {
+      "it_pack": {
+        "name": "IT 服務及雲端託管套件 (it-pack)",
+        "target": "IT 顧問公司、系統整合商及軟件開發商",
+        "desc": "域名、SSL 憑證及網頁託管到期台帳、即時 TLS 憑證握手檢測，以及定期維護 (MA) 託管成本與淨利潤分析。"
+      },
+      "pro_services": {
+        "name": "專業服務合規及顧問套件 (pro-services-pack)",
+        "target": "會計、企業諮詢及法律專業事務所",
+        "desc": "本機優先隱私 KYC/AML 及年度法定合規檔案庫、按小時／時段扣減顧問配額帳本及週年續期引擎。"
+      },
+      "engineering": {
+        "name": "工程、裝修及建造業專案套件 (engineering-pack)",
+        "target": "工程承建商、室內設計裝修及機電工程公司",
+        "desc": "標書與後加工程單 (VO) 修訂歷程、按工程進度階段請款 (Progress Claim) 與保固金追蹤，以及工地執修記錄。"
+      },
+      "trading": {
+        "name": "B2B 貿易、批發及進出口套件 (trading-pack)",
+        "target": "進出口貿易商、B2B 批發商及採購代理",
+        "desc": "多幣別形式發票 (PI)、採購單 (PO)、裝箱單 (Packing List) 與送貨單產生器，連同行業毛利率保護及退換貨 (RMA) 追蹤。"
+      },
+      "property": {
+        "name": "物業管理、共享空間及設備租賃套件 (property-pack)",
+        "target": "物業管理、商業中心及商用設備租賃公司",
+        "desc": "租約與牌照到期監測、按金及免租期台帳，以及租戶維修工單與定期保養派工管理。"
+      },
+      "agency": {
+        "name": "數碼營銷、設計及媒體製作套件 (agency-pack)",
+        "target": "廣告公關、品牌設計及影視製作工作室",
+        "desc": "月費服務合約扣除第三方廣告／媒體代支淨利潤計算、設計點數與修改次數配額帳本，以及稿件審批對話記錄。"
+      }
+    }
+  }
+}

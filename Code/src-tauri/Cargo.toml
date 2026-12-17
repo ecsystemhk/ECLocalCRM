@@ -1,0 +1,23 @@
+[package]
+name = "ec-local-crm-desktop"
+version = "1.0.0"
+edition = "2021"
+authors = ["EC IT-System Limited"]
+license = "MPL-2.0"
+repository = "https://github.com/ecsystemhk/ECLocalCRM"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+default = ["custom-protocol", "it-pack"]
+custom-protocol = ["tauri/custom-protocol"]
+it-pack = ["ec-core/it-pack"]
+
+[dependencies]
+ec-core = { path = "../crates/ec-core" }
+tauri = { version = "2", features = [] }
+tokio = { workspace = true }
+axum = { workspace = true }
+anyhow = { workspace = true }
+uuid = { workspace = true }

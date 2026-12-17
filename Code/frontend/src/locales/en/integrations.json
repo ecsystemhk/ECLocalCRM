@@ -1,0 +1,155 @@
+{
+  "title": "Local Integration Hub",
+  "subtitle": "Local-first desktop bridges · Outlook COM email composer, Domain & SSL expiry monitor & WhatsApp follow-up",
+  "tabs": {
+    "overview": "All Local Integrations",
+    "sectorPacks": "Industry & Sector Packs",
+    "outlook": "Outlook Email Composer",
+    "ssl": "Domain, SSL & Hosting Monitor",
+    "whatsapp": "WhatsApp Follow-Up"
+  },
+  "kpi": {
+    "enabledConnectors": "Enabled Local Bridges",
+    "enabledSub": "Active desktop integrations",
+    "sslMonitored": "Monitored Domains & SSL",
+    "sslSub": "Active Recurring MA endpoints",
+    "sslAlerts": "SSL / Domain Alerts",
+    "sslAlertsSub": "Expiring within 30 days",
+    "privacyMode": "Privacy & Network Mode",
+    "privacyModeVal": "100% Local-First",
+    "privacySub": "Zero third-party cloud telemetry"
+  },
+  "providers": {
+    "outlook": {
+      "name": "Microsoft Outlook Desktop (COM / MAPI)",
+      "desc": "1-click Draft Email in Outlook attaching compiled Quote / Invoice / Receipt PDF with bilingual cover text."
+    },
+    "domain_ssl": {
+      "name": "Domain & SSL Certificate Expiry Monitor",
+      "desc": "Local TLS certificate & domain expiration probe across all Recurring MA agreements with 30-day renewal alerts."
+    },
+    "whatsapp": {
+      "name": "WhatsApp Business Quick Follow-Up",
+      "desc": "Generate polite bilingual payment & quotation follow-up messages and launch WhatsApp Desktop / Web."
+    }
+  },
+  "status": {
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "lastRun": "Last Used",
+    "ready": "Ready (Zero-Config)"
+  },
+  "actions": {
+    "enable": "Enable",
+    "disable": "Disable",
+    "openTool": "Open Tool"
+  },
+  "ssl": {
+    "title": "Domain & SSL Certificate Expiry Monitor",
+    "desc": "Live TLS handshake probe & domain expiration check across all Recurring MA agreements with configured domain URLs.",
+    "probeBtn": "Run Live SSL & Domain Probe",
+    "probing": "Probing Endpoints...",
+    "colClient": "Client",
+    "colAgreement": "MA Agreement",
+    "colDomain": "Domain / Endpoint",
+    "colSslExpiry": "SSL Expiry",
+    "colDomainExpiry": "Domain Expiry",
+    "colDaysRemaining": "Days Remaining",
+    "colStatus": "Health Status",
+    "daysLeft": "{{days}} days",
+    "statusHealthy": "Healthy",
+    "statusExpiringSoon": "Expiring Soon",
+    "statusExpired": "Expired / Critical",
+    "statusUnconfigured": "No Domain Set",
+    "emptyHint": "Click 'Run Live SSL & Domain Probe' to inspect all Recurring MA endpoints."
+  },
+  "outlook": {
+    "title": "Microsoft Outlook 1-Click Email Composer",
+    "desc": "Send a generic email to a Client / Project contact, or select a Quotation, Invoice, or Receipt to automatically compile and attach its PDF in Outlook.",
+    "selectClient": "Select Client",
+    "selectProject": "Project Scope",
+    "projectGeneral": "— General (Client Primary Contact) —",
+    "selectDoc": "Select Document (Optional)",
+    "noDocOption": "— No Document (Generic Message to Client / Project Contact) —",
+    "recipient": "Recipient Email",
+    "recipientPlaceholder": "Auto-filled from Project Owner or Client email",
+    "subject": "Email Subject",
+    "subjectPlaceholder": "Auto-generated from template",
+    "body": "Email Body",
+    "bodyPlaceholder": "Auto-generated from template",
+    "draftBtn": "Compile PDF & Open in Outlook",
+    "draftGenericBtn": "Open Email Draft in Outlook",
+    "drafting": "Launching Outlook..."
+  },
+  "whatsapp": {
+    "title": "WhatsApp Business Quick Follow-Up Generator",
+    "desc": "Send a generic message to a Client / Project contact, or select an Invoice / Quotation for payment and quote follow-up.",
+    "selectClient": "Select Client",
+    "selectProject": "Project Scope",
+    "projectGeneral": "— General (Client Primary Contact) —",
+    "selectDoc": "Select Document (Optional)",
+    "noDocOption": "— No Document (Generic Message to Client / Project Contact) —",
+    "phone": "Recipient WhatsApp / Mobile Number",
+    "phonePlaceholder": "e.g. 85291234567",
+    "preview": "Message Content (Editable)",
+    "copyBtn": "Copy Message",
+    "copied": "Copied!",
+    "openWaBtn": "Open in WhatsApp"
+  },
+  "messages": {
+    "toggleSaved": "Integration status updated.",
+    "packUpdated": "Modular Add-On Pack configuration saved to custom_extensions.json."
+  },
+  "packs": {
+    "title": "Modular Add-On Packs (Detached from EC Core)",
+    "subtitle": "Keep EC Core 100% generic for open-source distribution while enabling industry-specific extensions via custom_extensions.json.",
+    "coreBadge": "EC Core (Universal SME)",
+    "itPackBadge": "IT Industry Pack",
+    "itPackTitle": "IT Services Industry Pack",
+    "itPackDesc": "Adds Domain & SSL Certificate Expiry Monitor and Cloud/Web Hosting Provider management (Azure, AWS, GCP, Cloudflare, DigitalOcean, etc.) to Recurring MA."
+  },
+  "sectorPacks": {
+    "sectionTitle": "Industry & Sector Extension Packs",
+    "sectionSubtitle": "Modular vertical workflows built on top of the local-first ECLocalCRM Core engine.",
+    "badgeIncludedFree": "Included Free in Open Core",
+    "badgeEnterprise": "ECLocalCRM Enterprise",
+    "statusActiveFree": "Active (Open Core Reference Pack)",
+    "statusEnterpriseOnly": "Available in Enterprise Edition",
+    "statusEnterpriseUnlocked": "Unlocked in Enterprise Edition",
+    "exploreEnterpriseBtn": "Explore Enterprise Edition",
+    "bannerTitle": "Need Company Costing & Cashflow Runway, Sector Packs, or Multi-User LAN?",
+    "bannerDesc": "ECLocalCRM Enterprise unlocks Company Costing & Expense Ledger (with Payroll & Cashflow Runway), tailored industry packs, accounting audit ZIP exports, printable Client Service Statements, and multi-user LAN collaboration.",
+    "items": {
+      "it_pack": {
+        "name": "IT Services & Cloud Hosting Pack (it-pack)",
+        "target": "IT Consultancies, MSPs & Software Houses",
+        "desc": "Domain, SSL & Web Hosting Expiry Ledger, live TLS handshake probe, and recurring cloud hosting cost vs. net margin tracking."
+      },
+      "pro_services": {
+        "name": "Professional Services Pack (pro-services-pack)",
+        "target": "Accounting, Corporate Advisory & Legal Practices",
+        "desc": "Local-first KYC/AML & annual statutory compliance vault, hourly / retainer billable quota ledger, and annual corporate renewal engine."
+      },
+      "engineering": {
+        "name": "Engineering, Fit-Out & Construction Pack (engineering-pack)",
+        "target": "Engineering Contractors, Interior Fit-Out & M&E Firms",
+        "desc": "Tender & Variation Order (VO) revision lineage, milestone progress claims with retention money tracking, and site defect inspection threads."
+      },
+      "trading": {
+        "name": "B2B Trading, Wholesale & Import/Export Pack (trading-pack)",
+        "target": "Trading Houses, B2B Distributors & Sourcing Agents",
+        "desc": "Multi-currency Proforma Invoice (PI), Purchase Order (PO), Packing List & Delivery Note studio with line-item margin guard and RMA claims."
+      },
+      "property": {
+        "name": "Property, Facility & Equipment Leasing Pack (property-pack)",
+        "target": "Property Management, Co-Working & Equipment Rental",
+        "desc": "Tenancy & lease expiry monitor, security deposit and rent-free period ledger, plus tenant repair work orders and preventive maintenance."
+      },
+      "agency": {
+        "name": "Digital Agency, Creative & Production Pack (agency-pack)",
+        "target": "Marketing Agencies, PR, Design & Media Studios",
+        "desc": "Monthly retainer vs. third-party ad-spend pass-through margin, design credit / revision round quota ledger, and client sign-off threads."
+      }
+    }
+  }
+}

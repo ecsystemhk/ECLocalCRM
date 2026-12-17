@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: Code/frontend/package-lock.json
+
+      - name: Frontend install, audit, i18n parity & build
+        working-directory: Code/frontend
+        run: |
+          npm ci
+          npm audit --audit-level=moderate
+          node tests/i18n-parity.mjs
+          npm run build
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: Code
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+        with:
+          tool: cargo-audit
+
+      - name: Run cargo audit
+        working-directory: Code
+        # RUSTSEC-2023-0071 (`rsa`) is pulled transitively by sqlx-macros for unused sqlx-mysql;
+        # ECLocalCRM compiles and runs SQLite (`sqlite`) exclusively.
+        run: cargo audit --ignore RUSTSEC-2023-0071
+
+      - name: Run ec-core tests (default features)
+        working-directory: Code
+        run: cargo test --locked -p ec-core
+
+      - name: Run ec-core tests (it-pack feature)
+        working-directory: Code
+        run: cargo test --locked -p ec-core --features "it-pack"
+
+      - name: Check ec-cli
+        working-directory: Code
+        run: cargo check --locked -p ec-cli

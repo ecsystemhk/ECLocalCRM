@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/png" href="/icon.png" />
+    <title>ECLocalCRM</title>
+  </head>
+  <body class="bg-slate-50 text-slate-900 antialiased" style="background-color: #0F172A; margin: 0; padding: 0;">
+    <!-- Instant Native Splash Screen (Paints at 0ms before React bundle evaluates) -->
+    <div id="splash-screen" style="position: fixed; inset: 0; background-color: #0F172A; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 99999; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1), transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);">
+      <div style="display: flex; flex-direction: column; align-items: center; text-align: center; max-width: 340px; width: 100%; padding: 24px;">
+        <!-- Corporate Brand Icon Badge -->
+        <div style="width: 72px; height: 72px; border-radius: 18px; background: linear-gradient(135deg, #1E293B 0%, #0F172A 100%); border: 1px solid rgba(255, 255, 255, 0.12); display: flex; align-items: center; justify-content: center; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(37, 99, 235, 0.25); margin-bottom: 20px;">
+          <img src="/icon.png" alt="EC Local CRM" style="width: 48px; height: 48px; object-fit: contain; border-radius: 8px;" />
+        </div>
+
+        <!-- Title & Subtitle -->
+        <h1 style="margin: 0 0 6px 0; color: #FFFFFF; font-size: 22px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.2;">
+          EC Local CRM
+        </h1>
+        <p style="margin: 0 0 28px 0; color: #94A3B8; font-size: 12px; font-weight: 500; letter-spacing: 0.01em;">
+          Privacy-First Desktop CRM &amp; Document Vault
+        </p>
+
+        <!-- Animated Progress Meter -->
+        <div style="width: 190px; height: 3px; background-color: #1E293B; border-radius: 9999px; overflow: hidden; position: relative; margin-bottom: 14px;">
+          <div style="position: absolute; top: 0; left: 0; height: 100%; width: 45%; background: linear-gradient(90deg, #2563EB, #38BDF8); border-radius: 9999px; animation: ec-splash-slide 1.4s infinite ease-in-out;"></div>
+        </div>
+
+        <!-- Subtle Status Hint -->
+        <div style="color: #64748B; font-size: 11px; font-weight: 500; letter-spacing: 0.02em;">
+          Initializing SQLite Vault...
+        </div>
+      </div>
+    </div>
+
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

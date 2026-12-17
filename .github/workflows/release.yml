@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-release:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: Code/frontend/package-lock.json
+
+      - name: Verify & build frontend
+        working-directory: Code/frontend
+        run: |
+          npm ci
+          node tests/i18n-parity.mjs
+          npm run build
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: Code
+
+      - name: Run ec-core tests (it-pack)
+        working-directory: Code
+        run: cargo test --locked -p ec-core --features "it-pack"
+
+      - name: Build release binaries
+        working-directory: Code
+        run: |
+          cargo build --release --locked -p ec-local-crm-desktop
+          cargo build --release --locked -p ec-cli
+
+      - name: Package portable Windows archive
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ([string]::IsNullOrWhiteSpace($tag) -or $tag -eq "master" -or $tag -eq "main") {
+            $tag = "v1.0.0"
+          }
+          $stage = "release-stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          New-Item -ItemType Directory -Force -Path "$stage\data\vault\templates" | Out-Null
+          Copy-Item "Code\assets\templates\*" "$stage\data\vault\templates\" -Force
+          Copy-Item "Code\target\release\ec-local-crm-desktop.exe" "$stage\EC Local CRM.exe"
+          Copy-Item "Code\target\release\ec-crm.exe" "$stage\ec-crm.exe"
+          Copy-Item "README.md" "$stage\README.md"
+          Copy-Item "CLI_GUIDE.md" "$stage\CLI_GUIDE.md"
+          Copy-Item "LICENSE" "$stage\LICENSE"
+          $zipName = "ECLocalCRM-$tag-win64-portable.zip"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipName -Force
+          $zipHash = (Get-FileHash -Path $zipName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $guiHash = (Get-FileHash -Path "$stage\EC Local CRM.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $cliHash = (Get-FileHash -Path "$stage\ec-crm.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          @(
+            "$zipHash  $zipName"
+            "$guiHash  EC Local CRM.exe"
+            "$cliHash  ec-crm.exe"
+          ) | Set-Content -Path "SHA256SUMS.txt" -Encoding ASCII
+          echo "ARCHIVE_NAME=$zipName" >> $env:GITHUB_ENV
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          body_path: RELEASE_NOTES.md
+          generate_release_notes: true
+          files: |
+            ${{ env.ARCHIVE_NAME }}
+            SHA256SUMS.txt

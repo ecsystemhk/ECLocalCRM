@@ -1,0 +1,21 @@
+[package]
+name = "ec-cli"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "ec-crm"
+path = "src/main.rs"
+
+[dependencies]
+ec-core = { path = "../ec-core", features = ["it-pack"] }
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rust_decimal.workspace = true
+chrono.workspace = true
+clap.workspace = true
+axum.workspace = true
