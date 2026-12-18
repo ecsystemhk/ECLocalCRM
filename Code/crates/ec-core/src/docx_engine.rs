@@ -299,6 +299,10 @@ impl DocxTemplateEngine {
                     xml = Self::reorder_due_date_after_issue_date(&xml);
                     xml = Self::apply_bill_to_contact_block(&xml, client);
                     xml = Self::apply_quotation_prepared_blocks(&xml, company, client, doc);
+                    if !doc.manday_table_mode {
+                        xml = Self::clean_quotation_item_table_rows(&xml, doc);
+                    }
+                    xml = Self::sync_remarks_page_break(&xml, appendix_img.is_some());
                 }
 
                 // Optionally strip Quantity & Unit Price columns BEFORE expanding item rows (while {{ItemDescription}} is still present)
@@ -1462,6 +1466,142 @@ impl DocxTemplateEngine {
         out.push_str(&xml[..tbl_start]);
         out.push_str(&new_tbl);
         out.push_str(&xml[tbl_end..]);
+        out
+    }
+
+    fn clean_quotation_item_table_rows(xml: &str, doc: &Document) -> String {
+        let Some(desc_idx) = xml.find("{{ItemDescription}}") else {
+            return xml.to_string();
+        };
+        let Some(tbl_start) = Self::rfind_xml_tag(&xml[..desc_idx], "w:tbl") else {
+            return xml.to_string();
+        };
+        let Some(tbl_end_rel) = xml[tbl_start..].find("</w:tbl>") else {
+            return xml.to_string();
+        };
+        let tbl_end = tbl_start + tbl_end_rel + "</w:tbl>".len();
+        let tbl_xml = &xml[tbl_start..tbl_end];
+
+        let tr_re = Regex::new(r"(?s)<w:tr\b[^>]*>.*?</w:tr>").unwrap();
+        let tag_re = Regex::new(r"<[^>]+>").unwrap();
+        let rows: Vec<_> = tr_re.find_iter(tbl_xml).collect();
+        if rows.is_empty() {
+            return xml.to_string();
+        }
+        let first_tr_start = rows[0].start();
+        let last_tr_end = rows[rows.len() - 1].end();
+        let zero_discount = doc.discount_amount <= rust_decimal::Decimal::ZERO;
+
+        let mut kept = String::with_capacity(tbl_xml.len());
+        for (idx, m) in rows.iter().enumerate() {
+            let row_str = m.as_str();
+            if idx == 0
+                || row_str.contains("{{ItemDescription}}")
+                || row_str.contains("{{ItemIndex}}")
+            {
+                kept.push_str(row_str);
+                continue;
+            }
+            let plain = tag_re.replace_all(row_str, "");
+            let trimmed = plain.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.contains("Additional Items") || trimmed.contains("附加選購項目") {
+                continue;
+            }
+            if trimmed.contains("Sub Total w/ Discount")
+                || trimmed.contains("Sub Total with Discount")
+                || trimmed.contains("折後總計")
+                || trimmed.contains("Net Total")
+            {
+                continue;
+            }
+            if zero_discount
+                && (row_str.contains("{{Subtotal}}") || row_str.contains("{{Discount}}"))
+            {
+                continue;
+            }
+            kept.push_str(row_str);
+        }
+
+        let mut out = String::with_capacity(xml.len());
+        out.push_str(&xml[..tbl_start]);
+        out.push_str(&tbl_xml[..first_tr_start]);
+        out.push_str(&kept);
+        out.push_str(&tbl_xml[last_tr_end..]);
+        out.push_str(&xml[tbl_end..]);
+        out
+    }
+
+    fn sync_remarks_page_break(xml: &str, has_appendix_image: bool) -> String {
+        let Some(desc_idx) = xml.find("{{ItemDescription}}") else {
+            return xml.to_string();
+        };
+        let Some(items_tbl_start) = Self::rfind_xml_tag(&xml[..desc_idx], "w:tbl") else {
+            return xml.to_string();
+        };
+        let Some(items_end_rel) = xml[items_tbl_start..].find("</w:tbl>") else {
+            return xml.to_string();
+        };
+        let items_tbl_end = items_tbl_start + items_end_rel + "</w:tbl>".len();
+
+        let Some(rem_rel) = xml[items_tbl_end..]
+            .find("{{TermsConditions}}")
+            .or_else(|| xml[items_tbl_end..].find("{{Notes}}"))
+        else {
+            return xml.to_string();
+        };
+        let rem_anchor = items_tbl_end + rem_rel;
+        let Some(remarks_tbl_start) = Self::rfind_xml_tag(&xml[..rem_anchor], "w:tbl") else {
+            return xml.to_string();
+        };
+        if remarks_tbl_start < items_tbl_end || xml[remarks_tbl_start..rem_anchor].contains("</w:tbl>") {
+            return xml.to_string();
+        }
+        let slice_start = if xml[items_tbl_end..remarks_tbl_start].contains("<w:tbl") {
+            xml[..remarks_tbl_start]
+                .rfind("</w:tbl>")
+                .map(|p| p + "</w:tbl>".len())
+                .unwrap_or(items_tbl_end)
+        } else {
+            items_tbl_end
+        };
+
+        let between = &xml[slice_start..remarks_tbl_start];
+        let p_re = Regex::new(r"(?s)<w:p\b[^>]*>.*?</w:p>").unwrap();
+        let page_br_re = Regex::new(r#"<w:br\b[^>]*w:type="page"[^>]*/?>"#).unwrap();
+
+        let new_between = if !has_appendix_image {
+            let mut rebuilt = p_re
+                .replace_all(between, |caps: &regex::Captures| {
+                    let p_str = &caps[0];
+                    if page_br_re.is_match(p_str) {
+                        String::new()
+                    } else {
+                        p_str.to_string()
+                    }
+                })
+                .to_string();
+            if !rebuilt.contains("<w:p") {
+                rebuilt.push_str(
+                    r#"<w:p><w:pPr><w:rPr><w:sz w:val="20"/></w:rPr></w:pPr></w:p>"#,
+                );
+            }
+            rebuilt
+        } else if page_br_re.is_match(between) {
+            between.to_string()
+        } else {
+            format!(
+                r#"{}<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#,
+                between
+            )
+        };
+
+        let mut out = String::with_capacity(xml.len() + new_between.len());
+        out.push_str(&xml[..slice_start]);
+        out.push_str(&new_between);
+        out.push_str(&xml[remarks_tbl_start..]);
         out
     }
 

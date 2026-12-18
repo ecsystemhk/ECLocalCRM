@@ -2944,6 +2944,291 @@ mod tests {
             "%E5%A0%B1%E5%83%B9%E5%96%AE%E2%80%99s"
         );
     }
+
+    #[tokio::test]
+    async fn test_quotation_table_cleanup_and_conditional_remarks_page_break() {
+        use std::io::{Read, Write};
+
+        let dal = setup_test_dal().await;
+        let company = dal.get_company_profile().await.unwrap();
+        let client = dal
+            .create_client(
+                CreateClientInput {
+                    customer_no: Some("088".to_string()),
+                    company_name: "Demo Solutions Ltd".to_string(),
+                    contact_person: Some("Jordan Lee".to_string()),
+                    email: Some("jordan@demo.example.com".to_string()),
+                    phone: Some("+852 2000 1234".to_string()),
+                    billing_address: Some("100 Example Road, Central".to_string()),
+                    is_visible: Some(true),
+                    status: Some("Active".to_string()),
+                    notes: None,
+                    projects: None,
+                    case_pattern: None,
+                    payment_term: None,
+                    external_source: None,
+                    external_id: None,
+                },
+                ActorSource::Cli,
+            )
+            .await
+            .unwrap();
+
+        let tpls = dal.list_templates().await.unwrap();
+        let tpl_en = tpls
+            .iter()
+            .find(|t| t.file_name == "Quotation.dotx")
+            .expect("Quotation.dotx");
+        let tpl_tc = tpls
+            .iter()
+            .find(|t| t.file_name == "Starter_Quotation_TC.docx")
+            .expect("Starter_Quotation_TC.docx");
+
+        // Build a synthetic Legacy_Quotation.dotx fixture re-injecting the 7 blank rows,
+        // `Sub Total w/ Discount`, `Additional Items` + 2 blank rows, and hardcoded Remarks page break.
+        let legacy_tpl_path = dal.config.vault_root.join("Legacy_Quotation.dotx");
+        {
+            let empty_row = r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="1345" w:type="dxa"/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcW w:w="3960" w:type="dxa"/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcW w:w="1636" w:type="dxa"/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcW w:w="1843" w:type="dxa"/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:tcW w:w="1672" w:type="dxa"/></w:tcPr><w:p/></w:tc></w:tr>"#;
+            let legacy_sub_disc = r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="8784" w:type="dxa"/><w:gridSpan w:val="4"/></w:tcPr><w:p><w:r><w:t>Sub Total w/ Discount</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="1672" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>{{GrandTotal}}</w:t></w:r></w:p></w:tc></w:tr>"#;
+            let legacy_add_banner = r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="10456" w:type="dxa"/><w:gridSpan w:val="5"/></w:tcPr><w:p><w:r><w:t>Additional Items</w:t></w:r></w:p></w:tc></w:tr>"#;
+
+            let src_file = std::fs::File::open(&tpl_en.file_path).unwrap();
+            let mut src_zip = zip::ZipArchive::new(src_file).unwrap();
+            let dst_file = std::fs::File::create(&legacy_tpl_path).unwrap();
+            let mut dst_zip = zip::ZipWriter::new(dst_file);
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+
+            for i in 0..src_zip.len() {
+                let mut entry = src_zip.by_index(i).unwrap();
+                let name = entry.name().unwrap().to_string();
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf).unwrap();
+                if name == "word/document.xml" {
+                    let mut xml = crate::docx_engine::DocxTemplateEngine::coalesce_split_tags(
+                        &String::from_utf8_lossy(&buf),
+                    );
+                    let fillers = empty_row.repeat(7);
+                    let sub_pos = xml.find("Sub Total").expect("Sub Total row");
+                    let sub_tr_start = xml[..sub_pos].rfind("<w:tr").unwrap();
+                    xml.insert_str(sub_tr_start, &fillers);
+
+                    let total_pos = xml.rfind("Total ").unwrap();
+                    let total_tr_start = xml[..total_pos].rfind("<w:tr").unwrap();
+                    let add_block = format!("{}{}{}", legacy_sub_disc, legacy_add_banner, empty_row.repeat(2));
+                    xml.insert_str(total_tr_start, &add_block);
+
+                    let rem_pos = xml.find("{{TermsConditions}}").unwrap();
+                    let rem_tbl_start = xml[..rem_pos].rfind("<w:tbl").unwrap();
+                    xml.insert_str(
+                        rem_tbl_start,
+                        r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#,
+                    );
+                    buf = xml.into_bytes();
+                }
+                dst_zip.start_file(&name, opts).unwrap();
+                dst_zip.write_all(&buf).unwrap();
+            }
+            dst_zip.finish().unwrap();
+        }
+
+        let png_uri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=".to_string();
+        let tr_re = regex::Regex::new(r"(?s)<w:tr\b[^>]*>.*?</w:tr>").unwrap();
+        let tc_re = regex::Regex::new(r"(?s)<w:tc\b[^>]*>.*?</w:tc>").unwrap();
+        let tbl_re = regex::Regex::new(r"(?s)<w:tbl\b[^>]*>.*?</w:tbl>").unwrap();
+        let tag_re = regex::Regex::new(r"<[^>]+>").unwrap();
+
+        let render_and_inspect = |tpl_path: &std::path::Path,
+                                  tag: &str,
+                                  hide_qty_price: bool,
+                                  manday_mode: bool,
+                                  discount: rust_decimal::Decimal,
+                                  appendix: Option<String>| {
+            let items = vec![
+                DocumentItem {
+                    id: 1,
+                    document_id: 1,
+                    sort_order: 0,
+                    item_code: Some("1".to_string()),
+                    description: "Core Module Implementation".to_string(),
+                    quantity: if manday_mode { dec!(2.00) } else { dec!(1.00) },
+                    unit: if manday_mode { "man-days".to_string() } else { "lot".to_string() },
+                    unit_price: dec!(6000.00),
+                    discount_rate: dec!(0.00),
+                    line_total: if manday_mode { dec!(12000.00) } else { dec!(6000.00) },
+                },
+                DocumentItem {
+                    id: 2,
+                    document_id: 1,
+                    sort_order: 1,
+                    item_code: Some("2".to_string()),
+                    description: "UAT & Deployment Support".to_string(),
+                    quantity: dec!(1.00),
+                    unit: if manday_mode { "man-days".to_string() } else { "lot".to_string() },
+                    unit_price: dec!(6000.00),
+                    discount_rate: dec!(0.00),
+                    line_total: dec!(6000.00),
+                },
+            ];
+            let subtotal: rust_decimal::Decimal = items.iter().map(|i| i.line_total).sum();
+            let total = (subtotal - discount).max(rust_decimal::Decimal::ZERO);
+            let doc = Document {
+                id: 1,
+                client_id: client.id,
+                doc_type: "Quotation".to_string(),
+                doc_number: "Q#2026-00001".to_string(),
+                base_number: "Q#2026-00001".to_string(),
+                variant_tag: String::new(),
+                revision_parent_id: None,
+                is_latest_revision: true,
+                reference: Some("Portal Quote".to_string()),
+                parent_id: None,
+                issue_date: "2026-12-18".to_string(),
+                due_date: None,
+                currency: "HKD".to_string(),
+                subtotal,
+                discount_amount: discount,
+                total_amount: total,
+                paid_amount: dec!(0.00),
+                status: "Draft".to_string(),
+                terms_conditions: Some("Payment Terms: 100% upon delivery.".to_string()),
+                notes: None,
+                docx_path: None,
+                pdf_path: None,
+                items,
+                appendix_title: appendix.as_ref().map(|_| "Appendix 1".to_string()),
+                appendix_image_data: appendix,
+                hide_qty_price,
+                target_completion_date: None,
+                is_locked: false,
+                manday_table_mode: manday_mode,
+                discount_label: None,
+                prepared_for: None,
+                prepared_by: None,
+                recurring_schedule_id: None,
+                settled_by_mandays: false,
+            };
+
+            let out_docx = dal.config.vault_root.join(format!("out_{}.docx", tag));
+            crate::docx_engine::DocxTemplateEngine::render_document(
+                tpl_path,
+                &out_docx,
+                &company,
+                &client,
+                &doc,
+                "YYYY-MM-DD",
+                "always_2dp",
+                "HKD",
+            )
+            .expect("render quotation");
+
+            let f = std::fs::File::open(&out_docx).unwrap();
+            let mut z = zip::ZipArchive::new(f).unwrap();
+            let mut xml = String::new();
+            z.by_name("word/document.xml").unwrap().read_to_string(&mut xml).unwrap();
+            let tbls: Vec<_> = tbl_re.find_iter(&xml).collect();
+            assert_eq!(tbls.len(), 4, "{}: expected 4 tables", tag);
+            let t2_rows: Vec<String> = tr_re
+                .find_iter(tbls[2].as_str())
+                .map(|m| m.as_str().to_string())
+                .collect();
+            let row_texts: Vec<String> = t2_rows
+                .iter()
+                .map(|r| tag_re.replace_all(r, "").trim().to_string())
+                .collect();
+            let header_col_count = tc_re.find_iter(&t2_rows[0]).count();
+            let between = xml[tbls[2].end()..tbls[3].start()].to_string();
+            (header_col_count, row_texts, between)
+        };
+
+        for (label, tpl_path) in [
+            ("legacy", legacy_tpl_path.as_path()),
+            ("cleaned_en", std::path::Path::new(&tpl_en.file_path)),
+            ("cleaned_tc", std::path::Path::new(&tpl_tc.file_path)),
+        ] {
+            // 1. Standard mode, discount = 0, no appendix
+            let (cols, rows, between) = render_and_inspect(
+                tpl_path,
+                &format!("{}_std_no_disc_no_app", label),
+                false,
+                false,
+                dec!(0.00),
+                None,
+            );
+            assert_eq!(cols, 5, "{}: standard table must keep 5 columns", label);
+            assert_eq!(rows.len(), 4, "{}: expected 1 header + 2 items + 1 Total row, got {:?}", label, rows);
+            assert!(rows.iter().all(|r| !r.is_empty()), "{}: unexpected empty row in {:?}", label, rows);
+            assert!(!rows.iter().any(|r| r.contains("Additional Items") || r.contains("附加選購項目")));
+            assert!(!rows.iter().any(|r| r.contains("Sub Total") || r.contains("Discount") || r.contains("折扣") || r.contains("折後總計")));
+            assert!(!between.contains(r#"w:type="page""#), "{}: no page break expected when appendix is None", label);
+            assert!(between.contains("<w:p"), "{}: spacer paragraph must remain between Table 2 and Remarks", label);
+
+            // 2. Simplified mode (hide_qty_price = true), discount = 1200, no appendix
+            let (cols, rows, between) = render_and_inspect(
+                tpl_path,
+                &format!("{}_simp_disc_no_app", label),
+                true,
+                false,
+                dec!(1200.00),
+                None,
+            );
+            assert_eq!(cols, 3, "{}: simplified table must strip Quantity & Unit Price", label);
+            assert_eq!(rows.len(), 6, "{}: expected 1 header + 2 items + Sub Total + Discount + Total, got {:?}", label, rows);
+            assert!(rows.iter().all(|r| !r.is_empty()), "{}: unexpected empty row", label);
+            assert!(!rows.iter().any(|r| r.contains("Additional Items") || r.contains("附加選購項目")));
+            assert!(!rows.iter().any(|r| r.contains("Sub Total w/ Discount") || r.contains("折後總計") || r.contains("Net Total")));
+            assert!(rows.iter().any(|r| r.contains("Sub Total")));
+            assert!(rows.iter().any(|r| r.contains("Discount") || r.contains("折扣")));
+            assert!(!between.contains(r#"w:type="page""#), "{}: no page break expected when appendix is None", label);
+
+            // 3. Standard & simplified modes WITH appendix image -> page break must exist before Remarks
+            let (_, _, between_std_app) = render_and_inspect(
+                tpl_path,
+                &format!("{}_std_with_app", label),
+                false,
+                false,
+                dec!(0.00),
+                Some(png_uri.clone()),
+            );
+            assert!(between_std_app.contains(r#"w:type="page""#), "{}: standard + appendix must preserve/inject page break before Remarks", label);
+
+            let (cols_simp, _, between_simp_app) = render_and_inspect(
+                tpl_path,
+                &format!("{}_simp_with_app", label),
+                true,
+                false,
+                dec!(1200.00),
+                Some(png_uri.clone()),
+            );
+            assert_eq!(cols_simp, 3);
+            assert!(between_simp_app.contains(r#"w:type="page""#), "{}: simplified + appendix must preserve/inject page break before Remarks", label);
+
+            // 4. Man-Day table mode with discount, without and with appendix image
+            let (cols_md, rows_md_no_app, between_md_no_app) = render_and_inspect(
+                tpl_path,
+                &format!("{}_manday_no_app", label),
+                false,
+                true,
+                dec!(1200.00),
+                None,
+            );
+            assert_eq!(cols_md, 3, "{}: manday table must have 3 columns", label);
+            assert!(rows_md_no_app[0].contains("Man-Day"), "{}: manday header missing", label);
+            assert!(rows_md_no_app.iter().any(|r| r.contains("Total Amount (HKD)")));
+            assert!(rows_md_no_app.iter().any(|r| r.contains("Total Amount After Discount (HKD)")));
+            assert!(!between_md_no_app.contains(r#"w:type="page""#), "{}: manday without appendix must not have page break", label);
+
+            let (_, _, between_md_app) = render_and_inspect(
+                tpl_path,
+                &format!("{}_manday_with_app", label),
+                false,
+                true,
+                dec!(1200.00),
+                Some(png_uri.clone()),
+            );
+            assert!(between_md_app.contains(r#"w:type="page""#), "{}: manday with appendix must have page break before Remarks", label);
+        }
+    }
 }
 
 #[cfg(test)]
