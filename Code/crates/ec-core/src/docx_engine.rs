@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
+use std::sync::OnceLock;
 use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
@@ -299,10 +300,12 @@ impl DocxTemplateEngine {
                     xml = Self::reorder_due_date_after_issue_date(&xml);
                     xml = Self::apply_bill_to_contact_block(&xml, client);
                     xml = Self::apply_quotation_prepared_blocks(&xml, company, client, doc);
-                    if !doc.manday_table_mode {
-                        xml = Self::clean_quotation_item_table_rows(&xml, doc);
+                    if doc.doc_type.eq_ignore_ascii_case("Quotation") {
+                        if !doc.manday_table_mode {
+                            xml = Self::clean_quotation_item_table_rows(&xml, doc);
+                        }
+                        xml = Self::sync_remarks_page_break(&xml, appendix_img.is_some());
                     }
-                    xml = Self::sync_remarks_page_break(&xml, appendix_img.is_some());
                 }
 
                 // Optionally strip Quantity & Unit Price columns BEFORE expanding item rows (while {{ItemDescription}} is still present)
@@ -1469,6 +1472,96 @@ impl DocxTemplateEngine {
         out
     }
 
+    fn xml_tag_re() -> &'static Regex {
+        static RE: OnceLock<Regex> = OnceLock::new();
+        RE.get_or_init(|| Regex::new(r"<[^>]+>").unwrap())
+    }
+
+    fn xml_para_re() -> &'static Regex {
+        static RE: OnceLock<Regex> = OnceLock::new();
+        RE.get_or_init(|| Regex::new(r"(?s)<w:p\b[^>]*>.*?</w:p>").unwrap())
+    }
+
+    fn xml_page_br_re() -> &'static Regex {
+        static RE: OnceLock<Regex> = OnceLock::new();
+        RE.get_or_init(|| Regex::new(r#"<w:br\b[^>]*w:type="page"[^>]*/?>"#).unwrap())
+    }
+
+    fn xml_page_break_before_re() -> &'static Regex {
+        static RE: OnceLock<Regex> = OnceLock::new();
+        RE.get_or_init(|| Regex::new(r#"<w:pageBreakBefore\b[^>]*/?>"#).unwrap())
+    }
+
+    fn xml_tag_matches(raw_tag: &str, prefix: &str) -> bool {
+        raw_tag.starts_with(prefix)
+            && raw_tag
+                .as_bytes()
+                .get(prefix.len())
+                .map(|b| *b == b'>' || *b == b'/' || b.is_ascii_whitespace())
+                .unwrap_or(false)
+    }
+
+    fn find_matching_xml_close(xml: &str, open_idx: usize, tag: &str) -> Option<usize> {
+        let open_prefix = format!("<{}", tag);
+        let close_prefix = format!("</{}", tag);
+        let mut depth: usize = 0;
+        let mut pos = open_idx;
+        while let Some(rel) = xml[pos..].find('<') {
+            let lt = pos + rel;
+            let gt_rel = xml[lt..].find('>')?;
+            let tag_end = lt + gt_rel + 1;
+            let raw_tag = &xml[lt..tag_end];
+            if Self::xml_tag_matches(raw_tag, &close_prefix) {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(tag_end);
+                }
+            } else if Self::xml_tag_matches(raw_tag, &open_prefix) && !raw_tag.ends_with("/>") {
+                depth += 1;
+            }
+            pos = tag_end;
+        }
+        None
+    }
+
+    fn top_level_table_rows(tbl_xml: &str) -> Vec<(usize, usize)> {
+        let mut rows = Vec::new();
+        let mut pos = tbl_xml.find('>').map(|p| p + 1).unwrap_or(0);
+        let mut nested_tbl_depth: usize = 0;
+        let mut active_tr_start: Option<usize> = None;
+
+        while let Some(rel) = tbl_xml[pos..].find('<') {
+            let lt = pos + rel;
+            let Some(gt_rel) = tbl_xml[lt..].find('>') else {
+                break;
+            };
+            let tag_end = lt + gt_rel + 1;
+            let raw_tag = &tbl_xml[lt..tag_end];
+
+            if Self::xml_tag_matches(raw_tag, "<w:tbl") {
+                if !raw_tag.ends_with("/>") {
+                    nested_tbl_depth += 1;
+                }
+            } else if Self::xml_tag_matches(raw_tag, "</w:tbl") {
+                nested_tbl_depth = nested_tbl_depth.saturating_sub(1);
+            } else if nested_tbl_depth == 0 {
+                if Self::xml_tag_matches(raw_tag, "<w:tr") {
+                    if raw_tag.ends_with("/>") {
+                        rows.push((lt, tag_end));
+                    } else if active_tr_start.is_none() {
+                        active_tr_start = Some(lt);
+                    }
+                } else if Self::xml_tag_matches(raw_tag, "</w:tr") {
+                    if let Some(start) = active_tr_start.take() {
+                        rows.push((start, tag_end));
+                    }
+                }
+            }
+            pos = tag_end;
+        }
+        rows
+    }
+
     fn clean_quotation_item_table_rows(xml: &str, doc: &Document) -> String {
         let Some(desc_idx) = xml.find("{{ItemDescription}}") else {
             return xml.to_string();
@@ -1476,25 +1569,37 @@ impl DocxTemplateEngine {
         let Some(tbl_start) = Self::rfind_xml_tag(&xml[..desc_idx], "w:tbl") else {
             return xml.to_string();
         };
-        let Some(tbl_end_rel) = xml[tbl_start..].find("</w:tbl>") else {
+        let Some(tbl_end) = Self::find_matching_xml_close(xml, tbl_start, "w:tbl") else {
             return xml.to_string();
         };
-        let tbl_end = tbl_start + tbl_end_rel + "</w:tbl>".len();
         let tbl_xml = &xml[tbl_start..tbl_end];
 
-        let tr_re = Regex::new(r"(?s)<w:tr\b[^>]*>.*?</w:tr>").unwrap();
-        let tag_re = Regex::new(r"<[^>]+>").unwrap();
-        let rows: Vec<_> = tr_re.find_iter(tbl_xml).collect();
+        let tag_re = Self::xml_tag_re();
+        let rows = Self::top_level_table_rows(tbl_xml);
         if rows.is_empty() {
             return xml.to_string();
         }
-        let first_tr_start = rows[0].start();
-        let last_tr_end = rows[rows.len() - 1].end();
+        let first_tr_start = rows[0].0;
+        let last_tr_end = rows[rows.len() - 1].1;
         let zero_discount = doc.discount_amount <= rust_decimal::Decimal::ZERO;
+        let is_grand_total_row =
+            |s: &str| s.contains("{{GrandTotal}}") || s.contains("{{TotalAmount}}");
+
+        let mut remaining_grand_total_rows: usize = rows
+            .iter()
+            .enumerate()
+            .filter(|(idx, (s, e))| {
+                let row_str = &tbl_xml[*s..*e];
+                *idx > 0
+                    && !row_str.contains("{{ItemDescription}}")
+                    && !row_str.contains("{{ItemIndex}}")
+                    && is_grand_total_row(row_str)
+            })
+            .count();
 
         let mut kept = String::with_capacity(tbl_xml.len());
-        for (idx, m) in rows.iter().enumerate() {
-            let row_str = m.as_str();
+        for (idx, (start, end)) in rows.iter().enumerate() {
+            let row_str = &tbl_xml[*start..*end];
             if idx == 0
                 || row_str.contains("{{ItemDescription}}")
                 || row_str.contains("{{ItemIndex}}")
@@ -1504,20 +1609,37 @@ impl DocxTemplateEngine {
             }
             let plain = tag_re.replace_all(row_str, "");
             let trimmed = plain.trim();
-            if trimmed.is_empty() {
+            if trimmed.is_empty() && !row_str.contains("<w:drawing") {
                 continue;
             }
+            let has_gt = is_grand_total_row(row_str);
             if trimmed.contains("Additional Items") || trimmed.contains("附加選購項目") {
-                continue;
+                if !has_gt || remaining_grand_total_rows > 1 {
+                    if has_gt {
+                        remaining_grand_total_rows -= 1;
+                    }
+                    continue;
+                }
             }
             if trimmed.contains("Sub Total w/ Discount")
                 || trimmed.contains("Sub Total with Discount")
                 || trimmed.contains("折後總計")
                 || trimmed.contains("Net Total")
             {
-                continue;
+                let can_drop = if has_gt {
+                    remaining_grand_total_rows > 1
+                } else {
+                    remaining_grand_total_rows >= 1
+                };
+                if can_drop {
+                    if has_gt {
+                        remaining_grand_total_rows -= 1;
+                    }
+                    continue;
+                }
             }
             if zero_discount
+                && !has_gt
                 && (row_str.contains("{{Subtotal}}") || row_str.contains("{{Discount}}"))
             {
                 continue;
@@ -1541,10 +1663,10 @@ impl DocxTemplateEngine {
         let Some(items_tbl_start) = Self::rfind_xml_tag(&xml[..desc_idx], "w:tbl") else {
             return xml.to_string();
         };
-        let Some(items_end_rel) = xml[items_tbl_start..].find("</w:tbl>") else {
+        let Some(items_tbl_end) = Self::find_matching_xml_close(xml, items_tbl_start, "w:tbl")
+        else {
             return xml.to_string();
         };
-        let items_tbl_end = items_tbl_start + items_end_rel + "</w:tbl>".len();
 
         let Some(rem_rel) = xml[items_tbl_end..]
             .find("{{TermsConditions}}")
@@ -1569,17 +1691,25 @@ impl DocxTemplateEngine {
         };
 
         let between = &xml[slice_start..remarks_tbl_start];
-        let p_re = Regex::new(r"(?s)<w:p\b[^>]*>.*?</w:p>").unwrap();
-        let page_br_re = Regex::new(r#"<w:br\b[^>]*w:type="page"[^>]*/?>"#).unwrap();
+        let p_re = Self::xml_para_re();
+        let page_br_re = Self::xml_page_br_re();
+        let page_bb_re = Self::xml_page_break_before_re();
+        let tag_re = Self::xml_tag_re();
 
         let new_between = if !has_appendix_image {
             let mut rebuilt = p_re
                 .replace_all(between, |caps: &regex::Captures| {
                     let p_str = &caps[0];
-                    if page_br_re.is_match(p_str) {
-                        String::new()
+                    if !page_br_re.is_match(p_str) && !page_bb_re.is_match(p_str) {
+                        return p_str.to_string();
+                    }
+                    let without_br = page_br_re.replace_all(p_str, "");
+                    let cleaned = page_bb_re.replace_all(&without_br, "").to_string();
+                    let plain = tag_re.replace_all(&cleaned, "");
+                    if !plain.trim().is_empty() || cleaned.contains("<w:drawing") {
+                        cleaned
                     } else {
-                        p_str.to_string()
+                        String::new()
                     }
                 })
                 .to_string();
@@ -1589,7 +1719,7 @@ impl DocxTemplateEngine {
                 );
             }
             rebuilt
-        } else if page_br_re.is_match(between) {
+        } else if page_br_re.is_match(between) || page_bb_re.is_match(between) {
             between.to_string()
         } else {
             format!(

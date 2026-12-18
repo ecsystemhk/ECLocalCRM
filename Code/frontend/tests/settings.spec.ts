@@ -22,8 +22,8 @@ test.describe('Settings & Diagnostics Module', () => {
     // Tab 4: About & Diagnostics
     await page.getByTestId('filter-tab-advanced').click();
     await expect(page.getByTestId('about-governance-section')).toBeVisible();
-    await expect(page.getByTestId('backend-version-value')).toHaveText('V1.0.2');
-    await expect(page.getByTestId('frontend-version-value')).toHaveText('V1.0.2');
-    await expect(page.getByTestId('sql-revision-value')).toHaveText('REV004');
+    await expect(page.getByTestId('backend-version-value')).toHaveText('V1.0.3');
+    await expect(page.getByTestId('frontend-version-value')).toHaveText('V1.0.3');
+    await expect(page.getByTestId('sql-revision-value')).toHaveText('REV006');
   });
 });

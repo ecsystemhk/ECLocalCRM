@@ -1,11 +1,12 @@
-## ECLocalCRM v1.0.2 (Open Core Community Edition)
+## ECLocalCRM v1.0.3 (Open Core Community Edition)
 
 **ECLocalCRM** is a local-first, privacy-first desktop CRM, billing, and document management application for IT consultancies, software agencies, and retainer-based service SMEs — built with **Tauri 2.x**, **React + TypeScript**, **Rust**, and **SQLite (WAL mode)**.
 
-### What's New in v1.0.2
-- **Quotation Word / PDF Layout Fixes (`standard` & `simplified` modes):** Cleaned legacy empty filler rows, unused `Additional Items` rows, and redundant intermediate `Sub Total w/ Discount` rows at both the starter-template and `DocxTemplateEngine` compile levels (automatically hides `Sub Total` & `Discount` rows when discount is `0.00`, and keeps `Sub Total` + `Discount` + `Total` when a discount is applied).
-- **Conditional `Remarks` Page Break:** Removed the hardcoded page break before the `Remarks` box so `Remarks` renders immediately below the Item Details table when no Appendix image is attached, while dynamically preserving/injecting a page break onto Page 2 whenever an Appendix diagram is attached.
-- **Cross-Platform Test Portability:** Guarded Windows-specific `MAX_PATH` / `.cmd` Portable LibreOffice unit-test assertions with `#[cfg(windows)]` so `cargo test` passes cleanly across platforms.
+### What's New in v1.0.3
+- **Quotation-Only Cleanup Guard:** Scoped item-table row stripping (`clean_quotation_item_table_rows`) and conditional `Remarks` page-break synchronization (`sync_remarks_page_break`) strictly to `Quotation` documents so `Invoice` and `Receipt` templates are never modified.
+- **Custom `"Net Total"` / `"折後總計"` Template Safeguard:** Preserves a Quotation template's `"Net Total"` / `"折後總計"` row whenever it is the sole `{{GrandTotal}}` row in the table, while still removing redundant intermediate summary rows in legacy templates.
+- **Non-Destructive Page-Break & Nested-Table XML Parsing:** Strips `<w:br w:type="page"/>` and `<w:pageBreakBefore/>` without deleting any surrounding paragraph text, tracks nested `<w:tbl>` / `<w:tr>` depth accurately, and caches XML cleanup regexes with `OnceLock`.
+- **Includes v1.0.2 Quotation Layout Improvements:** Cleaned starter Quotation templates (zero legacy filler rows or `Additional Items`), dynamic `Remarks` placement (immediately below items when no Appendix image is attached, Page 2 when an Appendix diagram is attached), and cross-platform `cargo test` compatibility.
 
 ### Core Feature Highlights
 - **Client Directory & 360° Hub:** Optional Customer NOs, project scopes, visibility filters, and a 2-step staged attachments vault.

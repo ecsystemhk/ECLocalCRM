@@ -34,7 +34,7 @@ mod tests {
         assert!(status.ok);
         assert!(status.foreign_keys_enabled);
         assert!(status.table_count >= 20, "Expected at least 20 schema tables, found: {:?}", status.tables);
-        assert_eq!(status.backend_version, "V1.0.2");
+        assert_eq!(status.backend_version, "V1.0.3");
         assert_eq!(status.sql_revision, "REV006");
         assert!(status.quote_preview.starts_with("Q#"));
         assert!(status.invoice_preview.starts_with("INV#"));
@@ -2987,6 +2987,12 @@ mod tests {
             .find(|t| t.file_name == "Starter_Quotation_TC.docx")
             .expect("Starter_Quotation_TC.docx");
 
+        let png_uri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=".to_string();
+        let tr_re = regex::Regex::new(r"(?s)<w:tr\b[^>]*>.*?</w:tr>").unwrap();
+        let tc_re = regex::Regex::new(r"(?s)<w:tc\b[^>]*>.*?</w:tc>").unwrap();
+        let tbl_re = regex::Regex::new(r"(?s)<w:tbl\b[^>]*>.*?</w:tbl>").unwrap();
+        let tag_re = regex::Regex::new(r"<[^>]+>").unwrap();
+
         // Build a synthetic Legacy_Quotation.dotx fixture re-injecting the 7 blank rows,
         // `Sub Total w/ Discount`, `Additional Items` + 2 blank rows, and hardcoded Remarks page break.
         let legacy_tpl_path = dal.config.vault_root.join("Legacy_Quotation.dotx");
@@ -3021,8 +3027,11 @@ mod tests {
                     let add_block = format!("{}{}{}", legacy_sub_disc, legacy_add_banner, empty_row.repeat(2));
                     xml.insert_str(total_tr_start, &add_block);
 
-                    let rem_pos = xml.find("{{TermsConditions}}").unwrap();
-                    let rem_tbl_start = xml[..rem_pos].rfind("<w:tbl").unwrap();
+                    let rem_tbl_start = tbl_re
+                        .find_iter(&xml)
+                        .nth(3)
+                        .expect("Remarks table")
+                        .start();
                     xml.insert_str(
                         rem_tbl_start,
                         r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#,
@@ -3034,12 +3043,6 @@ mod tests {
             }
             dst_zip.finish().unwrap();
         }
-
-        let png_uri = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=".to_string();
-        let tr_re = regex::Regex::new(r"(?s)<w:tr\b[^>]*>.*?</w:tr>").unwrap();
-        let tc_re = regex::Regex::new(r"(?s)<w:tc\b[^>]*>.*?</w:tc>").unwrap();
-        let tbl_re = regex::Regex::new(r"(?s)<w:tbl\b[^>]*>.*?</w:tbl>").unwrap();
-        let tag_re = regex::Regex::new(r"<[^>]+>").unwrap();
 
         let render_and_inspect = |tpl_path: &std::path::Path,
                                   tag: &str,
@@ -3231,6 +3234,296 @@ mod tests {
             );
             assert!(between_md_app.contains(r#"w:type="page""#), "{}: manday with appendix must have page break before Remarks", label);
         }
+
+        // 5. Non-Quotation (Invoice & Receipt) isolation: cleanup & page-break sync must NOT alter Invoices or Receipts
+        for non_quote_type in ["Invoice", "Receipt"] {
+            let nq_doc = Document {
+                id: 2,
+                client_id: client.id,
+                doc_type: non_quote_type.to_string(),
+                doc_number: format!("{}-2026-0001", non_quote_type),
+                base_number: format!("{}-2026-0001", non_quote_type),
+                variant_tag: String::new(),
+                revision_parent_id: None,
+                is_latest_revision: true,
+                reference: Some("Non-Quote Test".to_string()),
+                parent_id: None,
+                issue_date: "2026-12-18".to_string(),
+                due_date: Some("2027-01-17".to_string()),
+                currency: "HKD".to_string(),
+                subtotal: dec!(6000.00),
+                discount_amount: dec!(0.00),
+                total_amount: dec!(6000.00),
+                paid_amount: dec!(0.00),
+                status: "Draft".to_string(),
+                terms_conditions: Some("Standard invoice terms.".to_string()),
+                notes: None,
+                docx_path: None,
+                pdf_path: None,
+                items: vec![DocumentItem {
+                    id: 10,
+                    document_id: 2,
+                    sort_order: 0,
+                    item_code: Some("1".to_string()),
+                    description: "Monthly Retainer".to_string(),
+                    quantity: dec!(1.00),
+                    unit: "month".to_string(),
+                    unit_price: dec!(6000.00),
+                    discount_rate: dec!(0.00),
+                    line_total: dec!(6000.00),
+                }],
+                appendix_title: None,
+                appendix_image_data: None,
+                hide_qty_price: false,
+                target_completion_date: None,
+                is_locked: false,
+                manday_table_mode: false,
+                discount_label: None,
+                prepared_for: None,
+                prepared_by: None,
+                recurring_schedule_id: None,
+                settled_by_mandays: false,
+            };
+            let nq_out = dal.config.vault_root.join(format!("out_non_quote_{}.docx", non_quote_type));
+            crate::docx_engine::DocxTemplateEngine::render_document(
+                &legacy_tpl_path,
+                &nq_out,
+                &company,
+                &client,
+                &nq_doc,
+                "YYYY-MM-DD",
+                "always_2dp",
+                "HKD",
+            )
+            .expect("render non-quotation");
+            let mut nq_xml = String::new();
+            zip::ZipArchive::new(std::fs::File::open(&nq_out).unwrap())
+                .unwrap()
+                .by_name("word/document.xml")
+                .unwrap()
+                .read_to_string(&mut nq_xml)
+                .unwrap();
+            let tbls: Vec<_> = tbl_re.find_iter(&nq_xml).collect();
+            let t2_rows: Vec<String> = tr_re
+                .find_iter(tbls[2].as_str())
+                .map(|m| m.as_str().to_string())
+                .collect();
+            assert!(
+                t2_rows.len() > 10,
+                "{} must NOT run quotation row stripping on Legacy fixture (got {} rows)",
+                non_quote_type,
+                t2_rows.len()
+            );
+            assert!(
+                nq_xml[tbls[2].end()..tbls[3].start()].contains(r#"w:type="page""#),
+                "{} must NOT strip page breaks before Remarks",
+                non_quote_type
+            );
+
+            if non_quote_type == "Invoice" {
+                let inv_tc = tpls
+                    .iter()
+                    .find(|t| t.file_name == "Starter_Invoice_TC.docx")
+                    .expect("Starter_Invoice_TC.docx");
+                let inv_tc_out = dal.config.vault_root.join("out_starter_invoice_tc.docx");
+                crate::docx_engine::DocxTemplateEngine::render_document(
+                    std::path::Path::new(&inv_tc.file_path),
+                    &inv_tc_out,
+                    &company,
+                    &client,
+                    &nq_doc,
+                    "YYYY-MM-DD",
+                    "always_2dp",
+                    "HKD",
+                )
+                .expect("render Starter_Invoice_TC.docx");
+                let mut inv_tc_xml = String::new();
+                zip::ZipArchive::new(std::fs::File::open(&inv_tc_out).unwrap())
+                    .unwrap()
+                    .by_name("word/document.xml")
+                    .unwrap()
+                    .read_to_string(&mut inv_tc_xml)
+                    .unwrap();
+                let empty_rows = tr_re
+                    .find_iter(&inv_tc_xml)
+                    .filter(|m| tag_re.replace_all(m.as_str(), "").trim().is_empty())
+                    .count();
+                assert!(
+                    empty_rows >= 7,
+                    "Starter_Invoice_TC.docx blank rows must remain untouched (found {})",
+                    empty_rows
+                );
+            }
+        }
+
+        // 6. Custom Quotation template where ONLY final total row is labeled "折後總計 Net Total"
+        let custom_net_total_path = dal.config.vault_root.join("Custom_NetTotal_Quotation.dotx");
+        {
+            let mut src_zip = zip::ZipArchive::new(std::fs::File::open(&tpl_en.file_path).unwrap()).unwrap();
+            let mut dst_zip = zip::ZipWriter::new(std::fs::File::create(&custom_net_total_path).unwrap());
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for i in 0..src_zip.len() {
+                let mut entry = src_zip.by_index(i).unwrap();
+                let name = entry.name().unwrap().to_string();
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf).unwrap();
+                if name == "word/document.xml" {
+                    let mut xml = crate::docx_engine::DocxTemplateEngine::coalesce_split_tags(
+                        &String::from_utf8_lossy(&buf),
+                    );
+                    let total_pos = xml.rfind("Total ").expect("final Total row");
+                    xml.replace_range(total_pos..total_pos + "Total ".len(), "折後總計 Net Total ");
+                    buf = xml.into_bytes();
+                }
+                dst_zip.start_file(&name, opts).unwrap();
+                dst_zip.write_all(&buf).unwrap();
+            }
+            dst_zip.finish().unwrap();
+        }
+
+        let (_, rows_nt_zero, _) = render_and_inspect(
+            &custom_net_total_path,
+            "custom_net_total_zero_disc",
+            false,
+            false,
+            dec!(0.00),
+            None,
+        );
+        assert_eq!(rows_nt_zero.len(), 4, "expected 4 rows, got {:?}", rows_nt_zero);
+        assert!(
+            rows_nt_zero[3].contains("折後總計 Net Total") && rows_nt_zero[3].contains("12,000.00"),
+            "sole Net Total {{GrandTotal}} row must be preserved: {:?}",
+            rows_nt_zero
+        );
+
+        let (_, rows_nt_disc, _) = render_and_inspect(
+            &custom_net_total_path,
+            "custom_net_total_with_disc",
+            false,
+            false,
+            dec!(1200.00),
+            None,
+        );
+        assert_eq!(rows_nt_disc.len(), 6, "expected 6 rows, got {:?}", rows_nt_disc);
+        assert!(
+            rows_nt_disc[5].contains("折後總計 Net Total") && rows_nt_disc[5].contains("10,800.00"),
+            "sole Net Total {{GrandTotal}} row with discount must be preserved: {:?}",
+            rows_nt_disc
+        );
+
+        // 7. Mixed text+pageBreak paragraph preservation and nested <w:tbl> inside item cell
+        let custom_mixed_path = dal.config.vault_root.join("Mixed_PageBreak_And_NestedTbl.dotx");
+        {
+            let mut src_zip = zip::ZipArchive::new(std::fs::File::open(&tpl_en.file_path).unwrap()).unwrap();
+            let mut dst_zip = zip::ZipWriter::new(std::fs::File::create(&custom_mixed_path).unwrap());
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for i in 0..src_zip.len() {
+                let mut entry = src_zip.by_index(i).unwrap();
+                let name = entry.name().unwrap().to_string();
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf).unwrap();
+                if name == "word/document.xml" {
+                    let mut xml = crate::docx_engine::DocxTemplateEngine::coalesce_split_tags(
+                        &String::from_utf8_lossy(&buf),
+                    );
+                    let rem_tbl_start = tbl_re
+                        .find_iter(&xml)
+                        .nth(3)
+                        .expect("Remarks table")
+                        .start();
+                    xml.insert_str(
+                        rem_tbl_start,
+                        r#"<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Note above remarks</w:t><w:br w:type="page"/></w:r></w:p>"#,
+                    );
+                    let desc_end = xml
+                        .find("Description")
+                        .and_then(|p| xml[p..].find("</w:tc>").map(|r| p + r))
+                        .expect("header description cell end");
+                    xml.insert_str(
+                        desc_end,
+                        r#"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>InnerNestedCell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+                    );
+                    buf = xml.into_bytes();
+                }
+                dst_zip.start_file(&name, opts).unwrap();
+                dst_zip.write_all(&buf).unwrap();
+            }
+            dst_zip.finish().unwrap();
+        }
+
+        let mixed_doc = Document {
+            id: 3,
+            client_id: client.id,
+            doc_type: "Quotation".to_string(),
+            doc_number: "Q#2026-00003".to_string(),
+            base_number: "Q#2026-00003".to_string(),
+            variant_tag: String::new(),
+            revision_parent_id: None,
+            is_latest_revision: true,
+            reference: Some("Nested & Mixed".to_string()),
+            parent_id: None,
+            issue_date: "2026-12-18".to_string(),
+            due_date: None,
+            currency: "HKD".to_string(),
+            subtotal: dec!(12000.00),
+            discount_amount: dec!(0.00),
+            total_amount: dec!(12000.00),
+            paid_amount: dec!(0.00),
+            status: "Draft".to_string(),
+            terms_conditions: Some("Payment Terms: Net 30.".to_string()),
+            notes: None,
+            docx_path: None,
+            pdf_path: None,
+            items: vec![DocumentItem {
+                id: 11,
+                document_id: 3,
+                sort_order: 0,
+                item_code: Some("1".to_string()),
+                description: "Core Module".to_string(),
+                quantity: dec!(1.00),
+                unit: "lot".to_string(),
+                unit_price: dec!(12000.00),
+                discount_rate: dec!(0.00),
+                line_total: dec!(12000.00),
+            }],
+            appendix_title: None,
+            appendix_image_data: None,
+            hide_qty_price: false,
+            target_completion_date: None,
+            is_locked: false,
+            manday_table_mode: false,
+            discount_label: None,
+            prepared_for: None,
+            prepared_by: None,
+            recurring_schedule_id: None,
+            settled_by_mandays: false,
+        };
+        let mixed_out = dal.config.vault_root.join("out_mixed_nested.docx");
+        crate::docx_engine::DocxTemplateEngine::render_document(
+            &custom_mixed_path,
+            &mixed_out,
+            &company,
+            &client,
+            &mixed_doc,
+            "YYYY-MM-DD",
+            "always_2dp",
+            "HKD",
+        )
+        .expect("render mixed/nested quotation");
+        let mut mixed_xml = String::new();
+        zip::ZipArchive::new(std::fs::File::open(&mixed_out).unwrap())
+            .unwrap()
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut mixed_xml)
+            .unwrap();
+        assert!(mixed_xml.contains("InnerNestedCell"), "nested table content must be preserved");
+        assert!(mixed_xml.contains("Note above remarks"), "mixed paragraph text must survive page-break strip");
+        assert!(!mixed_xml.contains(r#"w:type="page""#), "explicit page break must be stripped when appendix is None");
+        assert!(!mixed_xml.contains("w:pageBreakBefore"), "pageBreakBefore must be stripped when appendix is None");
+        assert!(mixed_xml.contains("12,000.00"), "final total must remain intact");
     }
 }
 
