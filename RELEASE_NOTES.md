@@ -1,13 +1,17 @@
-## ECLocalCRM v1.0.1 (Open Core Community Edition)
+## ECLocalCRM v1.0.2 (Open Core Community Edition)
 
 **ECLocalCRM** is a local-first, privacy-first desktop CRM, billing, and document management application for IT consultancies, software agencies, and retainer-based service SMEs — built with **Tauri 2.x**, **React + TypeScript**, **Rust**, and **SQLite (WAL mode)**.
 
-### What's New in v1.0.1
-- **PowerShell Hardening (Word-to-PDF, Outlook Draft & SSL Probe):** All file paths, email fields, and host lists are now passed strictly via process environment variables rather than interpolated into PowerShell scripts, preventing breakage or injection from curly apostrophes (`’`) or special characters in client names and paths.
-- **Rust & Frontend Dependency Security Upgrades (`cargo audit` & `npm audit` — 0 Vulnerabilities):**
-  - Upgraded `sqlx` (`0.9.1`), `libsqlite3-sys` (`0.40.0`), `zip` (`9.9.0`), and `serde_json` (`1.0.157`).
-  - Upgraded `vite` (`8.4.4`), `i18next` (`27.2.13`), `react-i18next` (`18.0.3`), and minor/patch frontend packages.
-- **CI & Supply-Chain Hardening:** Pinned all GitHub Actions to commit SHAs on Node 24-native action releases, enabled grouped monthly Dependabot updates, and attached `SHA256SUMS.txt` checksums alongside the portable Windows archive.
+### What's New in v1.0.2
+- **Quotation Word / PDF Layout Fixes (`standard` & `simplified` modes):** Cleaned legacy empty filler rows, unused `Additional Items` rows, and redundant intermediate `Sub Total w/ Discount` rows at both the starter-template and `DocxTemplateEngine` compile levels (automatically hides `Sub Total` & `Discount` rows when discount is `0.00`, and keeps `Sub Total` + `Discount` + `Total` when a discount is applied).
+- **Conditional `Remarks` Page Break:** Removed the hardcoded page break before the `Remarks` box so `Remarks` renders immediately below the Item Details table when no Appendix image is attached, while dynamically preserving/injecting a page break onto Page 2 whenever an Appendix diagram is attached.
+- **Cross-Platform Test Portability:** Guarded Windows-specific `MAX_PATH` / `.cmd` Portable LibreOffice unit-test assertions with `#[cfg(windows)]` so `cargo test` passes cleanly across platforms.
+
+### Core Feature Highlights
+- **Client Directory & 360° Hub:** Optional Customer NOs, project scopes, visibility filters, and a 2-step staged attachments vault.
+- **Document Studio & Word/PDF Engine:** Quotations, Invoices, and Official Receipts with live A4 preview, revision lineage (`2026_0001` → `2026_0001a`), Word (`.dotx` / `.docx`) template customization, and multi-tier PDF compilation (MS Word COM, LibreOffice CLI / Portable, or WebView2 fallback).
+- **Recurring MA, Man-Day Quotas & Support Cases:** Automated billing alerts, `rust_decimal` FIFO man-day tracking, threaded Support Cases, and Domain/SSL expiry monitoring (`it-pack`).
+- **Bilingual (`EN` / `繁體中文`) & Headless CLI (`ec-crm`):** Instant language switching and concurrent SQLite WAL CLI automation (`--json`, `--dry-run`).
 
 ### Included in Portable Archive
 - `EC Local CRM.exe` — Windows 10/11 (x64) Desktop Application

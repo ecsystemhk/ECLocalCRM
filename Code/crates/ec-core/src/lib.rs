@@ -34,7 +34,7 @@ mod tests {
         assert!(status.ok);
         assert!(status.foreign_keys_enabled);
         assert!(status.table_count >= 20, "Expected at least 20 schema tables, found: {:?}", status.tables);
-        assert_eq!(status.backend_version, "V1.0.1");
+        assert_eq!(status.backend_version, "V1.0.2");
         assert_eq!(status.sql_revision, "REV006");
         assert!(status.quote_preview.starts_with("Q#"));
         assert!(status.invoice_preview.starts_with("INV#"));
@@ -769,62 +769,65 @@ mod tests {
         assert!(!lo_status_before.tier3_available);
         assert_eq!(lo_status_before.state, "idle");
 
-        // Long desktop vault paths must redirect LibreOffice Portable to a short MAX_PATH-safe tools dir
-        let long_vault = std::path::Path::new(
-            r"C:\Users\demo_user\Desktop\ECLocalCRM-v1.0.0-win64-portable (2)\data\vault",
-        );
-        let safe_tools = PdfConverterEngine::preferred_portable_tools_dir(long_vault);
-        assert!(
-            safe_tools.to_string_lossy().len() <= 72,
-            "Expected short MAX_PATH-safe tools dir <= 72 chars, got: {}",
-            safe_tools.display()
-        );
+        #[cfg(windows)]
+        {
+            // Long desktop vault paths must redirect LibreOffice Portable to a short MAX_PATH-safe tools dir
+            let long_vault = std::path::Path::new(
+                r"C:\Users\demo_user\Desktop\ECLocalCRM-v1.0.0-win64-portable (2)\data\vault",
+            );
+            let safe_tools = PdfConverterEngine::preferred_portable_tools_dir(long_vault);
+            assert!(
+                safe_tools.to_string_lossy().len() <= 72,
+                "Expected short MAX_PATH-safe tools dir <= 72 chars, got: {}",
+                safe_tools.display()
+            );
 
-        let lo_dir = dal
-            .config
-            .vault_root
-            .join("tools")
-            .join("LibreOfficePortable")
-            .join("App")
-            .join("libreoffice")
-            .join("program");
-        std::fs::create_dir_all(&lo_dir).unwrap();
-        let soffice_shim = lo_dir.join("soffice.cmd");
-        // Batch shim that accepts `-env:UserInstallation=...`, validates `--headless --convert-to pdf --outdir <dir> <docx>`, and writes a valid PDF header
-        std::fs::write(
-            &soffice_shim,
-            "@echo off\r\n:find_headless\r\nif \"%~1\"==\"\" exit /b 1\r\nif \"%~1\"==\"--headless\" goto check_args\r\nshift\r\ngoto find_headless\r\n:check_args\r\nif \"%~2\"==\"--convert-to\" if \"%~3\"==\"pdf\" if \"%~4\"==\"--outdir\" (\r\n  for %%F in (\"%~6\") do echo %%PDF-1.4 LIBREOFFICE_HEADLESS_OK > \"%~5\\%%~nF.pdf\"\r\n  exit /b 0\r\n)\r\nexit /b 1\r\n",
-        )
-        .unwrap();
+            let lo_dir = dal
+                .config
+                .vault_root
+                .join("tools")
+                .join("LibreOfficePortable")
+                .join("App")
+                .join("libreoffice")
+                .join("program");
+            std::fs::create_dir_all(&lo_dir).unwrap();
+            let soffice_shim = lo_dir.join("soffice.cmd");
+            // Batch shim that accepts `-env:UserInstallation=...`, validates `--headless --convert-to pdf --outdir <dir> <docx>`, and writes a valid PDF header
+            std::fs::write(
+                &soffice_shim,
+                "@echo off\r\n:find_headless\r\nif \"%~1\"==\"\" exit /b 1\r\nif \"%~1\"==\"--headless\" goto check_args\r\nshift\r\ngoto find_headless\r\n:check_args\r\nif \"%~2\"==\"--convert-to\" if \"%~3\"==\"pdf\" if \"%~4\"==\"--outdir\" (\r\n  for %%F in (\"%~6\") do echo %%PDF-1.4 LIBREOFFICE_HEADLESS_OK > \"%~5\\%%~nF.pdf\"\r\n  exit /b 0\r\n)\r\nexit /b 1\r\n",
+            )
+            .unwrap();
 
-        let lo_status_after = PdfConverterEngine::get_portable_setup_status(&dal.config.vault_root);
-        assert!(lo_status_after.tier3_available);
-        assert_eq!(lo_status_after.state, "completed");
-        assert_eq!(lo_status_after.progress_pct, 100);
+            let lo_status_after = PdfConverterEngine::get_portable_setup_status(&dal.config.vault_root);
+            assert!(lo_status_after.tier3_available);
+            assert_eq!(lo_status_after.state, "completed");
+            assert_eq!(lo_status_after.progress_pct, 100);
 
-        let diag_with_lo = PdfConverterEngine::detect(&dal.config.vault_root);
-        assert!(
-            diag_with_lo
-                .tiers
-                .iter()
-                .any(|t| t.id == "portable_libreoffice" && t.available),
-            "Tier 3 portable_libreoffice should be detected as available"
-        );
+            let diag_with_lo = PdfConverterEngine::detect(&dal.config.vault_root);
+            assert!(
+                diag_with_lo
+                    .tiers
+                    .iter()
+                    .any(|t| t.id == "portable_libreoffice" && t.available),
+                "Tier 3 portable_libreoffice should be detected as available"
+            );
 
-        let tier3_pdf = out_dir.join("tier3_portable_lo.pdf");
-        let used3 = PdfConverterEngine::compile_to_pdf_with_tier(
-            &dal.config.vault_root,
-            &docx_path,
-            &tier3_pdf,
-            &company,
-            &client,
-            doc,
-            Some("portable_libreoffice"),
-        )
-        .expect("Tier 3 Portable LibreOffice compile");
-        assert_eq!(used3, "portable_libreoffice");
-        let tier3_bytes = std::fs::read(&tier3_pdf).expect("read tier3 pdf");
-        assert!(tier3_bytes.starts_with(b"%PDF-1.4"));
+            let tier3_pdf = out_dir.join("tier3_portable_lo.pdf");
+            let used3 = PdfConverterEngine::compile_to_pdf_with_tier(
+                &dal.config.vault_root,
+                &docx_path,
+                &tier3_pdf,
+                &company,
+                &client,
+                doc,
+                Some("portable_libreoffice"),
+            )
+            .expect("Tier 3 Portable LibreOffice compile");
+            assert_eq!(used3, "portable_libreoffice");
+            let tier3_bytes = std::fs::read(&tier3_pdf).expect("read tier3 pdf");
+            assert!(tier3_bytes.starts_with(b"%PDF-1.4"));
+        }
 
         // Tier 4: Built-in WebView2 / Native PDF Fallback Engine
         let tier4_pdf = out_dir.join("tier4_builtin.pdf");
