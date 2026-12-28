@@ -673,15 +673,78 @@ impl DocxTemplateEngine {
         pg_h.saturating_sub(top_mar + bottom_mar)
     }
 
-    fn is_internal_invoice_remark_line(doc: &Document, line: &str) -> bool {
-        if !doc.doc_type.eq_ignore_ascii_case("Invoice") {
+    fn is_internal_document_remark_line(doc: &Document, line: &str) -> bool {
+        let is_inv = doc.doc_type.eq_ignore_ascii_case("Invoice");
+        let is_rec = doc.doc_type.eq_ignore_ascii_case("Receipt");
+        if !is_inv && !is_rec {
             return false;
         }
         let lower = line.trim().to_ascii_lowercase();
-        lower == "recurring maintenance & retainer"
-            || lower.starts_with("generated from recurring schedule:")
-            || lower == "auto-recorded on status paid"
-            || lower == "recorded on status paid"
+        if lower == "auto-recorded on status paid" || lower == "recorded on status paid" {
+            return true;
+        }
+        if is_inv {
+            if lower.starts_with("generated from recurring schedule:") {
+                return true;
+            }
+            if doc.recurring_schedule_id.is_some()
+                && lower == "recurring maintenance & retainer"
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn xml_placeholder_re() -> &'static Regex {
+        static RE: OnceLock<Regex> = OnceLock::new();
+        RE.get_or_init(|| Regex::new(r"\{\{[A-Za-z0-9_]+\}\}").unwrap())
+    }
+
+    fn paragraph_has_structural_content(p_xml: &str) -> bool {
+        [
+            "<w:drawing",
+            "<w:sectPr",
+            "<w:fldChar",
+            "<w:fldSimple",
+            "<w:bookmarkStart",
+            "<w:sdt",
+            "<w:pict",
+            "<w:object",
+        ]
+        .iter()
+        .any(|marker| p_xml.contains(marker))
+    }
+
+    fn is_standalone_empty_remarks_table(rem_tbl_xml: &str) -> bool {
+        if Self::paragraph_has_structural_content(rem_tbl_xml) {
+            return false;
+        }
+        let without_tags = Self::xml_tag_re().replace_all(rem_tbl_xml, " ");
+        let without_placeholders = Self::xml_placeholder_re().replace_all(&without_tags, " ");
+        let normalized: String = without_placeholders
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_matches(|c: char| {
+                c == ':' || c == '：' || c == '-' || c == '/' || c.is_whitespace()
+            })
+            .to_ascii_lowercase();
+        matches!(
+            normalized.as_str(),
+            ""
+                | "remarks"
+                | "remark"
+                | "備註"
+                | "備註 remarks"
+                | "remarks 備註"
+                | "notes"
+                | "note"
+                | "terms & conditions"
+                | "terms and conditions"
+                | "條款及細則"
+                | "備註及條款"
+        )
     }
 
     fn apply_remarks_and_appendix(
@@ -697,14 +760,14 @@ impl DocxTemplateEngine {
         let tc_lines: Vec<String> = tc_terms
             .lines()
             .map(str::trim)
-            .filter(|s| !s.is_empty() && !Self::is_internal_invoice_remark_line(doc, s))
+            .filter(|s| !s.is_empty() && !Self::is_internal_document_remark_line(doc, s))
             .map(str::to_string)
             .collect();
         let raw_notes = doc.notes.as_deref().unwrap_or("").replace("\r\n", "\n");
         let note_lines: Vec<String> = raw_notes
             .lines()
             .map(str::trim)
-            .filter(|s| !s.is_empty() && !Self::is_internal_invoice_remark_line(doc, s))
+            .filter(|s| !s.is_empty() && !Self::is_internal_document_remark_line(doc, s))
             .map(str::to_string)
             .collect();
 
@@ -745,6 +808,7 @@ impl DocxTemplateEngine {
                             if !rem_tbl_xml.contains("{{ItemDescription}}")
                                 && !rem_tbl_xml.contains("{{PaymentNotes}}")
                                 && !rem_tbl_xml.contains("{{GrandTotal}}")
+                                && Self::is_standalone_empty_remarks_table(rem_tbl_xml)
                             {
                                 let mut strip_end = rem_tbl_end;
                                 let tail = &xml[rem_tbl_end..];
@@ -757,7 +821,7 @@ impl DocxTemplateEngine {
                                             let plain = Self::xml_tag_re().replace_all(p_str, "");
                                             if plain.trim().is_empty()
                                                 && !p_str.contains("<w:br")
-                                                && !p_str.contains("<w:drawing")
+                                                && !Self::paragraph_has_structural_content(p_str)
                                             {
                                                 strip_end += leading_ws + p_mat.end();
                                             }
@@ -1660,7 +1724,7 @@ impl DocxTemplateEngine {
             }
             let plain = tag_re.replace_all(row_str, "");
             let trimmed = plain.trim();
-            if trimmed.is_empty() && !row_str.contains("<w:drawing") {
+            if trimmed.is_empty() && !Self::paragraph_has_structural_content(row_str) {
                 continue;
             }
             let has_gt = is_grand_total_row(row_str);
@@ -1754,7 +1818,9 @@ impl DocxTemplateEngine {
                     let without_br = page_br_re.replace_all(p_str, "");
                     let cleaned = page_bb_re.replace_all(&without_br, "").to_string();
                     let plain = tag_re.replace_all(&cleaned, "");
-                    if !plain.trim().is_empty() || cleaned.contains("<w:drawing") {
+                    if !plain.trim().is_empty()
+                        || Self::paragraph_has_structural_content(&cleaned)
+                    {
                         cleaned
                     } else {
                         String::new()

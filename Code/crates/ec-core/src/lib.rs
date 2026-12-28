@@ -34,7 +34,7 @@ mod tests {
         assert!(status.ok);
         assert!(status.foreign_keys_enabled);
         assert!(status.table_count >= 20, "Expected at least 20 schema tables, found: {:?}", status.tables);
-        assert_eq!(status.backend_version, "V1.0.4");
+        assert_eq!(status.backend_version, "V1.0.5");
         assert_eq!(status.sql_revision, "REV006");
         assert!(status.quote_preview.starts_with("Q#"));
         assert!(status.invoice_preview.starts_with("INV#"));
@@ -1136,6 +1136,14 @@ mod tests {
             .unwrap();
         assert_eq!(batch1.generated_count, 3);
         assert_eq!(batch1.updated_schedules.len(), 3);
+        assert!(
+            batch1.invoices.iter().all(|inv| {
+                inv.recurring_schedule_id.is_some()
+                    && inv.notes.is_none()
+                    && inv.terms_conditions.is_none()
+            }),
+            "Generated MA invoices must use structured recurring_schedule_id without boilerplate notes/terms"
+        );
 
         let m_after = batch1
             .updated_schedules
@@ -3505,7 +3513,7 @@ mod tests {
                         .start();
                     xml.insert_str(
                         rem_tbl_start,
-                        r#"<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Note above remarks</w:t><w:br w:type="page"/></w:r></w:p>"#,
+                        r#"<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Note above remarks</w:t><w:br w:type="page"/></w:r></w:p><w:p><w:bookmarkStart w:id="0" w:name="KeepMe"/><w:bookmarkEnd w:id="0"/><w:r><w:br w:type="page"/></w:r></w:p>"#,
                     );
                     let desc_end = xml
                         .find("Description")
@@ -3591,9 +3599,144 @@ mod tests {
             .unwrap();
         assert!(mixed_xml.contains("InnerNestedCell"), "nested table content must be preserved");
         assert!(mixed_xml.contains("Note above remarks"), "mixed paragraph text must survive page-break strip");
+        assert!(mixed_xml.contains(r#"w:name="KeepMe""#), "bookmarkStart structural paragraph must survive page-break strip");
         assert!(!mixed_xml.contains(r#"w:type="page""#), "explicit page break must be stripped when appendix is None");
         assert!(!mixed_xml.contains("w:pageBreakBefore"), "pageBreakBefore must be stripped when appendix is None");
         assert!(mixed_xml.contains("12,000.00"), "final total must remain intact");
+
+        // 8. Custom Invoice template with static text inside the Remarks table must NOT be deleted when notes are empty
+        let inv_tc_tpl = tpls
+            .iter()
+            .find(|t| t.file_name == "Starter_Invoice_TC.docx")
+            .expect("Starter_Invoice_TC.docx");
+        let custom_static_rem_path = dal.config.vault_root.join("Custom_Static_Remarks_Invoice.docx");
+        {
+            let mut src_zip = zip::ZipArchive::new(std::fs::File::open(&inv_tc_tpl.file_path).unwrap()).unwrap();
+            let mut dst_zip = zip::ZipWriter::new(std::fs::File::create(&custom_static_rem_path).unwrap());
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for i in 0..src_zip.len() {
+                let mut entry = src_zip.by_index(i).unwrap();
+                let name = entry.name().unwrap().to_string();
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf).unwrap();
+                if name == "word/document.xml" {
+                    let mut xml = crate::docx_engine::DocxTemplateEngine::coalesce_split_tags(
+                        &String::from_utf8_lossy(&buf),
+                    );
+                    let rem_tbl_end = tbl_re
+                        .find_iter(&xml)
+                        .find(|m| m.as_str().contains("{{Notes}}"))
+                        .expect("Invoice Remarks table")
+                        .end();
+                    xml.insert_str(
+                        rem_tbl_end - "</w:tbl>".len(),
+                        r#"<w:tr><w:tc><w:p><w:r><w:t>Static Bank Account: 040-751-328</w:t></w:r></w:p></w:tc></w:tr>"#,
+                    );
+                    buf = xml.into_bytes();
+                }
+                dst_zip.start_file(&name, opts).unwrap();
+                dst_zip.write_all(&buf).unwrap();
+            }
+            dst_zip.finish().unwrap();
+        }
+        let empty_notes_inv = Document {
+            id: 4,
+            client_id: client.id,
+            doc_type: "Invoice".to_string(),
+            doc_number: "INV#2026-0004".to_string(),
+            base_number: "INV#2026-0004".to_string(),
+            variant_tag: String::new(),
+            revision_parent_id: None,
+            is_latest_revision: true,
+            reference: None,
+            parent_id: None,
+            issue_date: "2026-12-28".to_string(),
+            due_date: Some("2027-01-27".to_string()),
+            currency: "HKD".to_string(),
+            subtotal: dec!(6000.00),
+            discount_amount: dec!(0.00),
+            total_amount: dec!(6000.00),
+            paid_amount: dec!(0.00),
+            status: "Draft".to_string(),
+            terms_conditions: None,
+            notes: None,
+            docx_path: None,
+            pdf_path: None,
+            items: mixed_doc.items.clone(),
+            appendix_title: None,
+            appendix_image_data: None,
+            hide_qty_price: false,
+            target_completion_date: None,
+            is_locked: false,
+            manday_table_mode: false,
+            discount_label: None,
+            prepared_for: None,
+            prepared_by: None,
+            recurring_schedule_id: None,
+            settled_by_mandays: false,
+        };
+        let static_inv_out = dal.config.vault_root.join("out_static_remarks_inv.docx");
+        crate::docx_engine::DocxTemplateEngine::render_document(
+            &custom_static_rem_path,
+            &static_inv_out,
+            &company,
+            &client,
+            &empty_notes_inv,
+            "YYYY-MM-DD",
+            "always_2dp",
+            "HKD",
+        )
+        .expect("render static remarks invoice");
+        let mut static_inv_xml = String::new();
+        zip::ZipArchive::new(std::fs::File::open(&static_inv_out).unwrap())
+            .unwrap()
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut static_inv_xml)
+            .unwrap();
+        assert!(
+            static_inv_xml.contains("Static Bank Account: 040-751-328"),
+            "Custom static text inside Remarks table must be preserved"
+        );
+        assert!(
+            !static_inv_xml.contains("{{Notes}}"),
+            "{{Notes}} placeholder must still be cleared"
+        );
+
+        // 9. Receipt internal auto-payment remark string must be filtered
+        let rec_internal_doc = Document {
+            id: 5,
+            doc_type: "Receipt".to_string(),
+            doc_number: "REC#2026-0005".to_string(),
+            base_number: "REC#2026-0005".to_string(),
+            terms_conditions: None,
+            notes: Some("Recorded on status Paid".to_string()),
+            ..empty_notes_inv.clone()
+        };
+        let rec_internal_out = dal.config.vault_root.join("out_receipt_internal_note.docx");
+        crate::docx_engine::DocxTemplateEngine::render_document(
+            &legacy_tpl_path,
+            &rec_internal_out,
+            &company,
+            &client,
+            &rec_internal_doc,
+            "YYYY-MM-DD",
+            "always_2dp",
+            "HKD",
+        )
+        .expect("render receipt with internal note");
+        let mut rec_internal_xml = String::new();
+        zip::ZipArchive::new(std::fs::File::open(&rec_internal_out).unwrap())
+            .unwrap()
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut rec_internal_xml)
+            .unwrap();
+        assert!(
+            !rec_internal_xml.contains("Recorded on status Paid"),
+            "Internal auto-payment remark must be stripped on Receipt"
+        );
     }
 }
 

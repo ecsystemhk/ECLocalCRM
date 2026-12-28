@@ -1953,14 +1953,31 @@ export function DocumentsView({
                     .map((l) => l.trim())
                     .filter((l) => {
                       if (!l) return false;
-                      if (selectedDoc.doc_type !== 'Invoice') return true;
+                      if (
+                        selectedDoc.doc_type !== 'Invoice' &&
+                        selectedDoc.doc_type !== 'Receipt'
+                      ) {
+                        return true;
+                      }
                       const lower = l.toLowerCase();
-                      return !(
-                        lower === 'recurring maintenance & retainer' ||
-                        lower.startsWith('generated from recurring schedule:') ||
+                      if (
                         lower === 'auto-recorded on status paid' ||
                         lower === 'recorded on status paid'
-                      );
+                      ) {
+                        return false;
+                      }
+                      if (selectedDoc.doc_type === 'Invoice') {
+                        if (lower.startsWith('generated from recurring schedule:')) {
+                          return false;
+                        }
+                        if (
+                          selectedDoc.recurring_schedule_id != null &&
+                          lower === 'recurring maintenance & retainer'
+                        ) {
+                          return false;
+                        }
+                      }
+                      return true;
                     });
                   if (visibleLines.length === 0) return null;
                   return (
