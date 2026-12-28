@@ -701,6 +701,13 @@ impl DocxTemplateEngine {
         RE.get_or_init(|| Regex::new(r"\{\{[A-Za-z0-9_]+\}\}").unwrap())
     }
 
+    fn xml_block_break_re() -> &'static Regex {
+        static RE: OnceLock<Regex> = OnceLock::new();
+        RE.get_or_init(|| {
+            Regex::new(r"(?:</w:(?:p|tr|tc)\s*>|<w:(?:br|tab|cr)\b[^>]*/?>)").unwrap()
+        })
+    }
+
     fn paragraph_has_structural_content(p_xml: &str) -> bool {
         [
             "<w:drawing",
@@ -720,31 +727,71 @@ impl DocxTemplateEngine {
         if Self::paragraph_has_structural_content(rem_tbl_xml) {
             return false;
         }
-        let without_tags = Self::xml_tag_re().replace_all(rem_tbl_xml, " ");
+        let with_breaks = Self::xml_block_break_re().replace_all(rem_tbl_xml, " ");
+        let without_tags = Self::xml_tag_re().replace_all(&with_breaks, "");
         let without_placeholders = Self::xml_placeholder_re().replace_all(&without_tags, " ");
-        let normalized: String = without_placeholders
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .trim_matches(|c: char| {
-                c == ':' || c == '：' || c == '-' || c == '/' || c.is_whitespace()
+        let unescaped = without_placeholders
+            .replace("&amp;", "&")
+            .replace("&nbsp;", " ")
+            .replace("&#160;", " ");
+        let tokens: Vec<String> = unescaped
+            .split(|c: char| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        ':' | '：'
+                            | '/'
+                            | '／'
+                            | '-'
+                            | '–'
+                            | '—'
+                            | '|'
+                            | '｜'
+                            | '('
+                            | ')'
+                            | '（'
+                            | '）'
+                            | '['
+                            | ']'
+                    )
             })
-            .to_ascii_lowercase();
-        matches!(
-            normalized.as_str(),
-            ""
-                | "remarks"
-                | "remark"
-                | "備註"
-                | "備註 remarks"
-                | "remarks 備註"
-                | "notes"
-                | "note"
-                | "terms & conditions"
-                | "terms and conditions"
-                | "條款及細則"
-                | "備註及條款"
-        )
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_lowercase())
+            .collect();
+        if tokens.is_empty() {
+            return true;
+        }
+        tokens.len() <= 8
+            && tokens.iter().all(|t| {
+                matches!(
+                    t.as_str(),
+                    "remarks"
+                        | "remark"
+                        | "備註"
+                        | "notes"
+                        | "note"
+                        | "terms"
+                        | "conditions"
+                        | "and"
+                        | "&"
+                        | "條款及細則"
+                        | "備註及條款"
+                        | "條款"
+                )
+            })
+            && tokens.iter().any(|t| {
+                matches!(
+                    t.as_str(),
+                    "remarks"
+                        | "remark"
+                        | "備註"
+                        | "notes"
+                        | "note"
+                        | "conditions"
+                        | "條款及細則"
+                        | "備註及條款"
+                )
+            })
     }
 
     fn apply_remarks_and_appendix(

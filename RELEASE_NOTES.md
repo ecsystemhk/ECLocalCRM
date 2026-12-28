@@ -1,12 +1,11 @@
-## ECLocalCRM v1.0.5 (Open Core Community Edition)
+## ECLocalCRM v1.0.6 (Open Core Community Edition)
 
 **ECLocalCRM** is a local-first, privacy-first desktop CRM, billing, and document management application for IT consultancies, software agencies, and retainer-based service SMEs — built with **Tauri 2.x**, **React + TypeScript**, **Rust**, and **SQLite (WAL mode)**.
 
-### What's New in v1.0.5
-- **Custom-Template `Remarks` Static-Text Safeguard:** Empty Invoice `Remarks` tables are now removed only when their static text (after stripping XML & `{{...}}` placeholders) is empty or a standard heading label (`Remarks`, `備註`, `Notes`, `Terms & Conditions`), preserving custom templates that embed bank details or static terms inside the same table.
-- **Structural Inter-Table Paragraph Keep-List:** Page-break cleanup now preserves paragraphs containing `<w:drawing`, `<w:sectPr`, `<w:fldChar`, `<w:fldSimple`, `<w:bookmarkStart`, `<w:sdt`, `<w:pict`, and `<w:object`, preventing accidental deletion of section breaks, fields, bookmarks, content controls, or VML shapes.
-- **Structured MA Invoice Generation & Receipt Filter:** Newly generated recurring MA invoices now rely on the structured `recurring_schedule_id` column instead of writing boilerplate English text into customer-facing `notes` / `terms_conditions`. Legacy internal-payment strings (`Auto-recorded on status Paid` / `Recorded on status Paid`) are now filtered on both `Invoice` and `Receipt` outputs & live A4 previews.
-- **Includes v1.0.4 Highlights:** Invoice blank-page fix, Classic Outlook default compose font/stationery preservation, and bilingual loading spinners + compilation progress banner.
+### What's New in v1.0.6
+- **Split-Run & Bilingual-Separator `Remarks` Heading Detection:** `is_standalone_empty_remarks_table` now joins adjacent inline Word XML runs (`<w:r><w:t>`) before checking heading labels and tokenizes across common punctuation separators (e.g., `備註 / Remarks`, `Remarks / 備註`, `備註 (Remarks)`), while still preserving any custom table containing non-heading static text or structural OpenXML elements.
+- **Sanitized Test Fixture Data:** Replaced a real-shaped bank account prefix in `ec-core` unit test `#8` with an obviously synthetic placeholder (`000-000-000`).
+- **Includes v1.0.5 & v1.0.4 Highlights:** Custom-template `Remarks` static-text safeguard, structural inter-table paragraph keep-list, structured MA invoice generation (`recurring_schedule_id`), Invoice blank-page fix, Classic Outlook compose font preservation, and bilingual loading spinners.
 
 ### Core Feature Highlights
 - **Client Directory & 360° Hub:** Optional Customer NOs, project scopes, visibility filters, and a 2-step staged attachments vault.

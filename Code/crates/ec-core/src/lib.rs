@@ -34,7 +34,7 @@ mod tests {
         assert!(status.ok);
         assert!(status.foreign_keys_enabled);
         assert!(status.table_count >= 20, "Expected at least 20 schema tables, found: {:?}", status.tables);
-        assert_eq!(status.backend_version, "V1.0.5");
+        assert_eq!(status.backend_version, "V1.0.6");
         assert_eq!(status.sql_revision, "REV006");
         assert!(status.quote_preview.starts_with("Q#"));
         assert!(status.invoice_preview.starts_with("INV#"));
@@ -3631,7 +3631,7 @@ mod tests {
                         .end();
                     xml.insert_str(
                         rem_tbl_end - "</w:tbl>".len(),
-                        r#"<w:tr><w:tc><w:p><w:r><w:t>Static Bank Account: 040-751-328</w:t></w:r></w:p></w:tc></w:tr>"#,
+                        r#"<w:tr><w:tc><w:p><w:r><w:t>Static Bank Account: 000-000-000</w:t></w:r></w:p></w:tc></w:tr>"#,
                     );
                     buf = xml.into_bytes();
                 }
@@ -3696,7 +3696,7 @@ mod tests {
             .read_to_string(&mut static_inv_xml)
             .unwrap();
         assert!(
-            static_inv_xml.contains("Static Bank Account: 040-751-328"),
+            static_inv_xml.contains("Static Bank Account: 000-000-000"),
             "Custom static text inside Remarks table must be preserved"
         );
         assert!(
@@ -3736,6 +3736,70 @@ mod tests {
         assert!(
             !rec_internal_xml.contains("Recorded on status Paid"),
             "Internal auto-payment remark must be stripped on Receipt"
+        );
+
+        // 10. Split-run & slash-separated bilingual Remarks heading on an empty Invoice must still be removed
+        let custom_split_rem_path = dal.config.vault_root.join("Custom_Split_Run_Remarks_Invoice.docx");
+        {
+            let mut src_zip = zip::ZipArchive::new(std::fs::File::open(&inv_tc_tpl.file_path).unwrap()).unwrap();
+            let mut dst_zip = zip::ZipWriter::new(std::fs::File::create(&custom_split_rem_path).unwrap());
+            let opts = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for i in 0..src_zip.len() {
+                let mut entry = src_zip.by_index(i).unwrap();
+                let name = entry.name().unwrap().to_string();
+                let mut buf = Vec::new();
+                entry.read_to_end(&mut buf).unwrap();
+                if name == "word/document.xml" {
+                    let xml = crate::docx_engine::DocxTemplateEngine::coalesce_split_tags(
+                        &String::from_utf8_lossy(&buf),
+                    );
+                    assert!(
+                        xml.contains("備註 Remarks"),
+                        "Expected '備註 Remarks' heading in Starter_Invoice_TC.docx"
+                    );
+                    let updated = xml.replacen(
+                        "備註 Remarks",
+                        "備</w:t></w:r><w:r><w:t>註 / </w:t></w:r><w:r><w:t>Rem</w:t></w:r><w:r><w:t>arks:",
+                        1,
+                    );
+                    buf = updated.into_bytes();
+                }
+                dst_zip.start_file(&name, opts).unwrap();
+                dst_zip.write_all(&buf).unwrap();
+            }
+            dst_zip.finish().unwrap();
+        }
+        let split_inv_out = dal.config.vault_root.join("out_split_run_remarks_inv.docx");
+        crate::docx_engine::DocxTemplateEngine::render_document(
+            &custom_split_rem_path,
+            &split_inv_out,
+            &company,
+            &client,
+            &empty_notes_inv,
+            "YYYY-MM-DD",
+            "always_2dp",
+            "HKD",
+        )
+        .expect("render split-run remarks invoice");
+        let mut split_inv_xml = String::new();
+        zip::ZipArchive::new(std::fs::File::open(&split_inv_out).unwrap())
+            .unwrap()
+            .by_name("word/document.xml")
+            .unwrap()
+            .read_to_string(&mut split_inv_xml)
+            .unwrap();
+        assert!(
+            !split_inv_xml.contains("arks"),
+            "Split-run bilingual Remarks table must be removed when empty"
+        );
+        assert!(
+            !split_inv_xml.contains("備"),
+            "Split-run Chinese Remarks heading must be removed when empty"
+        );
+        assert!(
+            !split_inv_xml.contains("{{Notes}}"),
+            "{{Notes}} placeholder must be removed"
         );
     }
 }
