@@ -532,11 +532,17 @@ enum CaseCommands {
         #[arg(long)]
         client_id: Option<i64>,
         #[arg(long)]
+        customer_no: Option<String>,
+        #[arg(long)]
+        project_name: Option<String>,
+        #[arg(long)]
         status: Option<String>,
         #[arg(long)]
         search: Option<String>,
         #[arg(long)]
         only_active: bool,
+        #[arg(long)]
+        only_chargeable: bool,
     },
     /// Get support case detail, messages, attachments, and man-day logs
     Get {
@@ -560,33 +566,112 @@ enum CaseCommands {
         #[arg(long, default_value = "Open")]
         status: String,
         #[arg(long)]
+        reported_by: Option<String>,
+        #[arg(long)]
         assigned_to: Option<String>,
         #[arg(long)]
         chargeable: bool,
         #[arg(long)]
         estimated_days: Option<String>,
         #[arg(long)]
+        time_spent_hours: Option<String>,
+        #[arg(long)]
+        opened_date: Option<String>,
+        #[arg(long)]
+        resolved_date: Option<String>,
+        #[arg(long)]
+        custom_case_number: Option<String>,
+        #[arg(long)]
+        sender_role: Option<String>,
+        #[arg(long)]
+        sender_name: Option<String>,
+        #[arg(long)]
         message: Option<String>,
+        /// Attach file(s) to the initial message (repeatable; supports <custom_name>=<path> or <path>)
+        #[arg(long = "attach")]
+        attach: Vec<String>,
+    },
+    /// Update an existing support case (partial patch merged with current fields)
+    Update {
+        #[arg(long)]
+        id: i64,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        project_name: Option<String>,
+        #[arg(long)]
+        clear_project_name: bool,
+        #[arg(long)]
+        category: Option<String>,
+        #[arg(long)]
+        priority: Option<String>,
+        #[arg(long)]
+        status: Option<String>,
+        #[arg(long)]
+        reported_by: Option<String>,
+        #[arg(long)]
+        assigned_to: Option<String>,
+        #[arg(long, value_name = "true|false")]
+        chargeable: Option<bool>,
+        #[arg(long)]
+        estimated_days: Option<String>,
+        #[arg(long)]
+        time_spent_hours: Option<String>,
+        #[arg(long)]
+        opened_date: Option<String>,
+        #[arg(long)]
+        resolved_date: Option<String>,
+        #[arg(long)]
+        clear_resolved_date: bool,
     },
     /// Append a communication message to a support case
     AddMessage {
-        #[arg(long)]
+        #[arg(long, visible_alias = "id")]
         case_id: i64,
         #[arg(long)]
         sender: String,
         #[arg(long, default_value = "Staff")]
         role: String,
-        #[arg(long)]
+        #[arg(long, default_value = "")]
         body: String,
+        /// Attach file(s) to this message (repeatable; supports <custom_name>=<path> or <path>)
+        #[arg(long = "attach")]
+        attach: Vec<String>,
+    },
+    /// Update an existing support case message (partial patch merged with current fields)
+    UpdateMessage {
+        #[arg(long, visible_alias = "id")]
+        message_id: i64,
+        #[arg(long)]
+        sender: Option<String>,
+        #[arg(long)]
+        role: Option<String>,
+        #[arg(long)]
+        body: Option<String>,
+        /// Attach additional file(s) to this message (repeatable; supports <custom_name>=<path> or <path>)
+        #[arg(long = "attach")]
+        attach: Vec<String>,
+        /// Remove existing attachment ID(s) from this message (repeatable)
+        #[arg(long = "delete-attachment-id")]
+        delete_attachment_ids: Vec<i64>,
+    },
+    /// Delete a support case message and its attachments
+    DeleteMessage {
+        #[arg(long, visible_alias = "id")]
+        message_id: i64,
     },
     /// Deduct man-days for a support case
     DeductMandays {
-        #[arg(long)]
+        #[arg(long, visible_alias = "id")]
         case_id: i64,
+        #[arg(long)]
+        package_id: Option<i64>,
         #[arg(long)]
         days: String,
         #[arg(long)]
         title: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
         #[arg(long)]
         by: Option<String>,
         #[arg(long)]
@@ -792,6 +877,65 @@ fn parse_table_mode(mode: &str) -> CrmResult<(bool, bool)> {
             other
         ))),
     }
+}
+
+fn parse_cli_decimal(field_name: &str, raw: &str) -> CrmResult<Decimal> {
+    Decimal::from_str(raw.trim())
+        .map_err(|_| CrmError::Validation(format!("Invalid {}: '{}'", field_name, raw)))
+}
+
+async fn stage_cli_attachments(dal: &SqliteDal, specs: &[String]) -> CrmResult<Vec<String>> {
+    let mut tokens = Vec::with_capacity(specs.len());
+    for raw in specs {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err(CrmError::Validation("Attachment path cannot be empty.".into()));
+        }
+        let (file_name, file_path) = if std::path::Path::new(trimmed).is_file() {
+            let p = PathBuf::from(trimmed);
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .ok_or_else(|| {
+                    CrmError::Validation(format!("Invalid attachment path: '{}'", trimmed))
+                })?;
+            (name, p)
+        } else if let Some((custom_name, raw_path)) = trimmed.split_once('=') {
+            let cn = custom_name.trim();
+            let rp = raw_path.trim().trim_matches('"');
+            if cn.len() > 1 && !cn.contains(['\\', '/']) && !rp.is_empty() {
+                (cn.to_string(), PathBuf::from(rp))
+            } else {
+                let p = PathBuf::from(trimmed.trim_matches('"'));
+                let name = p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .ok_or_else(|| {
+                        CrmError::Validation(format!("Invalid attachment path: '{}'", trimmed))
+                    })?;
+                (name, p)
+            }
+        } else {
+            let p = PathBuf::from(trimmed.trim_matches('"'));
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .ok_or_else(|| {
+                    CrmError::Validation(format!("Invalid attachment path: '{}'", trimmed))
+                })?;
+            (name, p)
+        };
+        let bytes = std::fs::read(&file_path).map_err(|e| {
+            CrmError::Validation(format!(
+                "Failed to read attachment '{}': {}",
+                file_path.display(),
+                e
+            ))
+        })?;
+        let staged = dal.stage_attachment(&file_name, &bytes).await?;
+        tokens.push(staged.staging_token);
+    }
+    Ok(tokens)
 }
 
 async fn resolve_client(
@@ -1776,126 +1920,408 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                 println!("{}", serde_json::to_string_pretty(&result).unwrap());
             }
         },
-        Commands::Case { action } => match action {
-            CaseCommands::List {
-                client_id,
-                status,
-                search,
-                only_active,
-            } => {
-                let cases = dal
-                    .list_support_cases(SupportCaseFilter {
-                        client_id: *client_id,
-                        project_name: None,
-                        status: status.clone(),
-                        only_active: if *only_active { Some(true) } else { None },
-                        only_chargeable: None,
-                        search: search.clone(),
-                    })
-                    .await?;
-                println!("{}", serde_json::to_string_pretty(&cases).unwrap());
-            }
-            CaseCommands::Get { id } => {
-                let detail = dal.get_support_case_detail(*id).await?;
-                println!("{}", serde_json::to_string_pretty(&detail).unwrap());
-            }
-            CaseCommands::Create {
-                client_id,
-                customer_no,
-                title,
-                project_name,
-                category,
-                priority,
-                status,
-                assigned_to,
-                chargeable,
-                estimated_days,
-                message,
-            } => {
-                let client = resolve_client(dal, *client_id, customer_no.as_deref()).await?;
-                let est = estimated_days
-                    .as_deref()
-                    .and_then(|s| Decimal::from_str(s).ok());
-                let detail = dal
-                    .create_support_case(
-                        CreateSupportCaseInput {
-                            client_id: client.id,
+        Commands::Case { action } => {
+            let local_today_str = || chrono::Local::now().format("%Y-%m-%d").to_string();
+            match action {
+                CaseCommands::List {
+                    client_id,
+                    customer_no,
+                    project_name,
+                    status,
+                    search,
+                    only_active,
+                    only_chargeable,
+                } => {
+                    let cid = if client_id.is_some() || customer_no.is_some() {
+                        Some(resolve_client(dal, *client_id, customer_no.as_deref()).await?.id)
+                    } else {
+                        None
+                    };
+                    let cases = dal
+                        .list_support_cases(SupportCaseFilter {
+                            client_id: cid,
                             project_name: project_name.clone(),
-                            custom_case_number: None,
-                            title: title.clone(),
-                            category: Some(category.clone()),
-                            priority: Some(priority.clone()),
-                            status: Some(status.clone()),
-                            reported_by: None,
-                            assigned_to: assigned_to.clone(),
-                            is_chargeable: *chargeable,
-                            estimated_days: est,
-                            time_spent_hours: None,
-                            opened_date: Some(today_str()),
-                            initial_message: message.clone(),
-                            initial_sender_role: Some("Staff".to_string()),
-                            initial_sender_name: assigned_to.clone(),
-                            staged_file_ids: Vec::new(),
-                        },
-                        ActorSource::Cli,
-                    )
-                    .await?;
-                println!("{}", serde_json::to_string_pretty(&detail).unwrap());
+                            status: status.clone(),
+                            only_active: if *only_active { Some(true) } else { None },
+                            only_chargeable: if *only_chargeable { Some(true) } else { None },
+                            search: search.clone(),
+                        })
+                        .await?;
+                    println!("{}", serde_json::to_string_pretty(&cases).unwrap());
+                }
+                CaseCommands::Get { id } => {
+                    let detail = dal.get_support_case_detail(*id).await?;
+                    println!("{}", serde_json::to_string_pretty(&detail).unwrap());
+                }
+                CaseCommands::Create {
+                    client_id,
+                    customer_no,
+                    title,
+                    project_name,
+                    category,
+                    priority,
+                    status,
+                    reported_by,
+                    assigned_to,
+                    chargeable,
+                    estimated_days,
+                    time_spent_hours,
+                    opened_date,
+                    resolved_date,
+                    custom_case_number,
+                    sender_role,
+                    sender_name,
+                    message,
+                    attach,
+                } => {
+                    let client = resolve_client(dal, *client_id, customer_no.as_deref()).await?;
+                    let est = estimated_days
+                        .as_deref()
+                        .map(|s| parse_cli_decimal("estimated_days", s))
+                        .transpose()?;
+                    let spent = time_spent_hours
+                        .as_deref()
+                        .map(|s| parse_cli_decimal("time_spent_hours", s))
+                        .transpose()?;
+                    let staged_file_ids = stage_cli_attachments(dal, attach).await?;
+
+                    let clean_reported = reported_by
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let clean_assigned = assigned_to
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    let eff_sender_role = sender_role
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| {
+                            if clean_reported.is_some() {
+                                "Client".to_string()
+                            } else {
+                                "Staff".to_string()
+                            }
+                        });
+                    let eff_sender_name = sender_name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .or_else(|| {
+                            if eff_sender_role.eq_ignore_ascii_case("Client") {
+                                clean_reported
+                                    .clone()
+                                    .or_else(|| client.contact_person.clone())
+                            } else {
+                                clean_assigned
+                                    .clone()
+                                    .or_else(|| Some("Staff".to_string()))
+                            }
+                        });
+                    let eff_opened = opened_date
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(&local_today_str);
+                    let eff_message = message.as_deref().map(normalize_cli_multiline);
+                    let clean_resolved = resolved_date
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+
+                    let mut detail = dal
+                        .create_support_case(
+                            CreateSupportCaseInput {
+                                client_id: client.id,
+                                project_name: project_name.clone(),
+                                custom_case_number: custom_case_number.clone(),
+                                title: title.clone(),
+                                category: Some(category.clone()),
+                                priority: Some(priority.clone()),
+                                status: Some(status.clone()),
+                                reported_by: clean_reported,
+                                assigned_to: clean_assigned,
+                                is_chargeable: *chargeable,
+                                estimated_days: est,
+                                time_spent_hours: spent,
+                                opened_date: Some(eff_opened),
+                                initial_message: eff_message,
+                                initial_sender_role: Some(eff_sender_role),
+                                initial_sender_name: eff_sender_name,
+                                staged_file_ids,
+                            },
+                            ActorSource::Cli,
+                        )
+                        .await?;
+
+                    if clean_resolved.is_some()
+                        || matches!(detail.case_info.status.as_str(), "Resolved" | "Closed")
+                    {
+                        let ci = detail.case_info;
+                        detail = dal
+                            .update_support_case(
+                                ci.id,
+                                UpdateSupportCaseInput {
+                                    project_name: ci.project_name,
+                                    title: ci.title,
+                                    category: ci.category,
+                                    priority: ci.priority,
+                                    status: ci.status,
+                                    reported_by: ci.reported_by,
+                                    assigned_to: ci.assigned_to,
+                                    is_chargeable: ci.is_chargeable,
+                                    estimated_days: ci.estimated_days,
+                                    time_spent_hours: Some(ci.time_spent_hours),
+                                    opened_date: ci.opened_date,
+                                    resolved_date: clean_resolved.or_else(|| Some(local_today_str())),
+                                },
+                                ActorSource::Cli,
+                            )
+                            .await?;
+                    }
+                    println!("{}", serde_json::to_string_pretty(&detail).unwrap());
+                }
+                CaseCommands::Update {
+                    id,
+                    title,
+                    project_name,
+                    clear_project_name,
+                    category,
+                    priority,
+                    status,
+                    reported_by,
+                    assigned_to,
+                    chargeable,
+                    estimated_days,
+                    time_spent_hours,
+                    opened_date,
+                    resolved_date,
+                    clear_resolved_date,
+                } => {
+                    let existing = dal.get_support_case_detail(*id).await?;
+                    let ci = &existing.case_info;
+
+                    let eff_project = if *clear_project_name {
+                        None
+                    } else if let Some(p) = project_name {
+                        let t = p.trim();
+                        if t.is_empty() {
+                            None
+                        } else {
+                            Some(t.to_string())
+                        }
+                    } else {
+                        ci.project_name.clone()
+                    };
+                    let eff_title = title
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| ci.title.clone());
+                    let eff_category = category
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| ci.category.clone());
+                    let eff_priority = priority
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| ci.priority.clone());
+                    let eff_status = status
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| ci.status.clone());
+                    let eff_reported_by = if let Some(v) = reported_by {
+                        let t = v.trim();
+                        if t.is_empty() {
+                            None
+                        } else {
+                            Some(t.to_string())
+                        }
+                    } else {
+                        ci.reported_by.clone()
+                    };
+                    let eff_assigned_to = if let Some(v) = assigned_to {
+                        let t = v.trim();
+                        if t.is_empty() {
+                            None
+                        } else {
+                            Some(t.to_string())
+                        }
+                    } else {
+                        ci.assigned_to.clone()
+                    };
+                    let eff_chargeable = chargeable.unwrap_or(ci.is_chargeable);
+                    let eff_est = match estimated_days.as_deref() {
+                        Some(s) => parse_cli_decimal("estimated_days", s)?,
+                        None => ci.estimated_days,
+                    };
+                    let eff_spent = match time_spent_hours.as_deref() {
+                        Some(s) => parse_cli_decimal("time_spent_hours", s)?,
+                        None => ci.time_spent_hours,
+                    };
+                    let eff_opened = opened_date
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| ci.opened_date.clone());
+                    let eff_resolved = if *clear_resolved_date {
+                        None
+                    } else if let Some(rd) = resolved_date.as_deref().map(str::trim) {
+                        if rd.is_empty() {
+                            None
+                        } else {
+                            Some(rd.to_string())
+                        }
+                    } else if matches!(eff_status.as_str(), "Resolved" | "Closed") {
+                        Some(
+                            ci.resolved_date
+                                .clone()
+                                .unwrap_or_else(&local_today_str),
+                        )
+                    } else {
+                        None
+                    };
+
+                    let updated = dal
+                        .update_support_case(
+                            *id,
+                            UpdateSupportCaseInput {
+                                project_name: eff_project,
+                                title: eff_title,
+                                category: eff_category,
+                                priority: eff_priority,
+                                status: eff_status,
+                                reported_by: eff_reported_by,
+                                assigned_to: eff_assigned_to,
+                                is_chargeable: eff_chargeable,
+                                estimated_days: eff_est,
+                                time_spent_hours: Some(eff_spent),
+                                opened_date: eff_opened,
+                                resolved_date: eff_resolved,
+                            },
+                            ActorSource::Cli,
+                        )
+                        .await?;
+                    println!("{}", serde_json::to_string_pretty(&updated).unwrap());
+                }
+                CaseCommands::AddMessage {
+                    case_id,
+                    sender,
+                    role,
+                    body,
+                    attach,
+                } => {
+                    let staged_file_ids = stage_cli_attachments(dal, attach).await?;
+                    let normalized_body = normalize_cli_multiline(body);
+                    let msg = dal
+                        .add_case_message(
+                            *case_id,
+                            AddCaseMessageInput {
+                                sender_role: role.clone(),
+                                sender_name: sender.clone(),
+                                body: normalized_body,
+                                staged_file_ids,
+                            },
+                            ActorSource::Cli,
+                        )
+                        .await?;
+                    println!("{}", serde_json::to_string_pretty(&msg).unwrap());
+                }
+                CaseCommands::UpdateMessage {
+                    message_id,
+                    sender,
+                    role,
+                    body,
+                    attach,
+                    delete_attachment_ids,
+                } => {
+                    let existing = dal.get_case_message(*message_id).await?;
+                    let staged_file_ids = stage_cli_attachments(dal, attach).await?;
+                    let eff_role = role.clone().unwrap_or(existing.sender_role);
+                    let eff_sender = sender.clone().unwrap_or(existing.sender_name);
+                    let eff_body = body
+                        .as_deref()
+                        .map(normalize_cli_multiline)
+                        .unwrap_or(existing.body);
+                    let msg = dal
+                        .update_case_message(
+                            *message_id,
+                            UpdateCaseMessageInput {
+                                sender_role: eff_role,
+                                sender_name: eff_sender,
+                                body: eff_body,
+                                staged_file_ids,
+                                delete_attachment_ids: delete_attachment_ids.clone(),
+                            },
+                            ActorSource::Cli,
+                        )
+                        .await?;
+                    println!("{}", serde_json::to_string_pretty(&msg).unwrap());
+                }
+                CaseCommands::DeleteMessage { message_id } => {
+                    dal.delete_case_message(*message_id, ActorSource::Cli).await?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({
+                            "ok": true,
+                            "deleted_message_id": message_id
+                        }))
+                        .unwrap()
+                    );
+                }
+                CaseCommands::DeductMandays {
+                    case_id,
+                    package_id,
+                    days,
+                    title,
+                    description,
+                    by,
+                    date,
+                    allow_overage,
+                } => {
+                    let days_spent = parse_cli_decimal("days", days)?;
+                    let detail = dal
+                        .deduct_case_mandays(
+                            *case_id,
+                            DeductCaseMandaysInput {
+                                package_id: *package_id,
+                                task_date: date.clone().unwrap_or_else(&local_today_str),
+                                task_title: title.clone(),
+                                task_description: description.clone(),
+                                performed_by: by.clone(),
+                                days_spent,
+                                allow_overage: *allow_overage,
+                            },
+                            ActorSource::Cli,
+                        )
+                        .await?;
+                    println!("{}", serde_json::to_string_pretty(&detail).unwrap());
+                }
+                CaseCommands::Delete { id } => {
+                    dal.delete_support_case(*id, ActorSource::Cli).await?;
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&json!({ "ok": true, "deleted_case_id": id }))
+                            .unwrap()
+                    );
+                }
             }
-            CaseCommands::AddMessage {
-                case_id,
-                sender,
-                role,
-                body,
-            } => {
-                let msg = dal
-                    .add_case_message(
-                        *case_id,
-                        AddCaseMessageInput {
-                            sender_role: role.clone(),
-                            sender_name: sender.clone(),
-                            body: body.clone(),
-                            staged_file_ids: Vec::new(),
-                        },
-                        ActorSource::Cli,
-                    )
-                    .await?;
-                println!("{}", serde_json::to_string_pretty(&msg).unwrap());
-            }
-            CaseCommands::DeductMandays {
-                case_id,
-                days,
-                title,
-                by,
-                date,
-                allow_overage,
-            } => {
-                let days_spent = Decimal::from_str(days).unwrap_or(Decimal::ZERO);
-                let detail = dal
-                    .deduct_case_mandays(
-                        *case_id,
-                        DeductCaseMandaysInput {
-                            package_id: None,
-                            task_date: date.clone().unwrap_or_else(today_str),
-                            task_title: title.clone(),
-                            task_description: None,
-                            performed_by: by.clone(),
-                            days_spent,
-                            allow_overage: *allow_overage,
-                        },
-                        ActorSource::Cli,
-                    )
-                    .await?;
-                println!("{}", serde_json::to_string_pretty(&detail).unwrap());
-            }
-            CaseCommands::Delete { id } => {
-                dal.delete_support_case(*id, ActorSource::Cli).await?;
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({ "ok": true, "deleted_case_id": id })).unwrap()
-                );
-            }
-        },
+        }
         Commands::DomainSsl { action } => match action {
             DomainSslCommands::List {
                 client_id,
@@ -2011,4 +2437,260 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[tokio::test]
+    async fn test_cli_support_case_full_lifecycle_and_attachments() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!(
+            "ec_cli_case_test_{}_{}",
+            std::process::id(),
+            nonce
+        ));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let att1 = temp_dir.join("01_screen.png");
+        let att2 = temp_dir.join("raw_log.txt");
+        std::fs::write(&att1, b"fake-png-bytes").unwrap();
+        std::fs::write(&att2, b"sample diagnostic log").unwrap();
+        let att1_str = att1.to_string_lossy().to_string();
+        let att2_renamed = format!("renamed_log.txt={}", att2.to_string_lossy());
+
+        let config = EnvironmentConfig::resolve(AppEnvironment::TestMemory, &temp_dir);
+        let pool = connect_and_migrate(&config).await.expect("connect_and_migrate");
+        let dal = SqliteDal::new(pool, config);
+
+        // Seed client via CLI
+        let cli_add_client = Cli::try_parse_from([
+            "ec-crm",
+            "client",
+            "add",
+            "--customer-no",
+            "022",
+            "--name",
+            "Example Logistics Ltd",
+            "--contact",
+            "Alice Wong",
+        ])
+        .unwrap();
+        execute_command(&cli_add_client, &dal).await.unwrap();
+
+        // 1. case create with reported-by, time-spent-hours, opened-date, multiline message & 2 attachments (one renamed)
+        let cli_create_1 = Cli::try_parse_from([
+            "ec-crm",
+            "case",
+            "create",
+            "--customer-no",
+            "022",
+            "--title",
+            "Combined report export button missing",
+            "--category",
+            "Inquiry",
+            "--priority",
+            "High",
+            "--reported-by",
+            "Alice Wong",
+            "--assigned-to",
+            "Alex",
+            "--time-spent-hours",
+            "0.30",
+            "--opened-date",
+            "2026-12-28",
+            "--message",
+            "Line 1\\nLine 2",
+            "--attach",
+            &att1_str,
+            "--attach",
+            &att2_renamed,
+        ])
+        .unwrap();
+        execute_command(&cli_create_1, &dal).await.unwrap();
+
+        let case1 = dal.get_support_case_detail(1).await.unwrap();
+        assert_eq!(case1.case_info.reported_by.as_deref(), Some("Alice Wong"));
+        assert_eq!(case1.case_info.assigned_to.as_deref(), Some("Alex"));
+        assert_eq!(case1.case_info.time_spent_hours, Decimal::from_str("0.30").unwrap());
+        assert_eq!(case1.case_info.opened_date, "2026-12-28");
+        assert_eq!(case1.case_info.status, "Open");
+        assert_eq!(case1.case_info.resolved_date, None);
+        assert_eq!(case1.messages.len(), 1);
+        assert_eq!(case1.messages[0].sender_role, "Client");
+        assert_eq!(case1.messages[0].sender_name, "Alice Wong");
+        assert_eq!(case1.messages[0].body, "Line 1\nLine 2");
+        assert_eq!(case1.attachments.len(), 2);
+        let att_names: Vec<&str> = case1.attachments.iter().map(|a| a.file_name.as_str()).collect();
+        assert_eq!(att_names, vec!["01_screen.png", "renamed_log.txt"]);
+        for att in &case1.attachments {
+            assert!(
+                std::path::Path::new(&att.file_path).is_file(),
+                "Committed attachment file must exist on disk: {}",
+                att.file_path
+            );
+        }
+
+        // 2. case create without --message, with --attach and --status Resolved --resolved-date
+        let cli_create_2 = Cli::try_parse_from([
+            "ec-crm",
+            "case",
+            "create",
+            "--customer-no",
+            "022",
+            "--title",
+            "Direct resolved attachment case",
+            "--status",
+            "Resolved",
+            "--resolved-date",
+            "2026-12-27",
+            "--attach",
+            &att1_str,
+        ])
+        .unwrap();
+        execute_command(&cli_create_2, &dal).await.unwrap();
+
+        let case2 = dal.get_support_case_detail(2).await.unwrap();
+        assert_eq!(case2.case_info.status, "Resolved");
+        assert_eq!(case2.case_info.resolved_date.as_deref(), Some("2026-12-27"));
+        assert_eq!(case2.messages.len(), 1);
+        assert_eq!(case2.messages[0].body, "Attached files");
+        assert_eq!(case2.attachments.len(), 1);
+
+        // 3. case add-message with --attach
+        let cli_add_msg = Cli::try_parse_from([
+            "ec-crm",
+            "case",
+            "add-message",
+            "--case-id",
+            "1",
+            "--sender",
+            "Alex",
+            "--role",
+            "InternalNote",
+            "--body",
+            "Root cause found",
+            "--attach",
+            &att1_str,
+        ])
+        .unwrap();
+        execute_command(&cli_add_msg, &dal).await.unwrap();
+
+        let case1 = dal.get_support_case_detail(1).await.unwrap();
+        assert_eq!(case1.messages.len(), 2);
+        let msg2_id = case1.messages[1].id;
+        assert_eq!(case1.messages[1].sender_role, "InternalNote");
+        assert_eq!(case1.messages[1].attachments.len(), 1);
+        assert_eq!(case1.attachments.len(), 3);
+
+        // 4. case update-message preserves sender/role/attachments when only --body is given
+        let msg2_id_str = msg2_id.to_string();
+        let cli_upd_msg = Cli::try_parse_from([
+            "ec-crm",
+            "case",
+            "update-message",
+            "--message-id",
+            &msg2_id_str,
+            "--body",
+            "Updated root cause",
+        ])
+        .unwrap();
+        execute_command(&cli_upd_msg, &dal).await.unwrap();
+
+        let msg2 = dal.get_case_message(msg2_id).await.unwrap();
+        assert_eq!(msg2.body, "Updated root cause");
+        assert_eq!(msg2.sender_role, "InternalNote");
+        assert_eq!(msg2.sender_name, "Alex");
+        assert_eq!(msg2.attachments.len(), 1);
+
+        // 5. case update -> Resolved with explicit resolved_date, chargeable, time_spent_hours, estimated_days
+        let cli_upd_resolve = Cli::try_parse_from([
+            "ec-crm",
+            "case",
+            "update",
+            "--id",
+            "1",
+            "--status",
+            "Resolved",
+            "--resolved-date",
+            "2026-12-28",
+            "--chargeable",
+            "true",
+            "--time-spent-hours",
+            "0.75",
+            "--estimated-days",
+            "0.25",
+        ])
+        .unwrap();
+        execute_command(&cli_upd_resolve, &dal).await.unwrap();
+
+        let case1 = dal.get_support_case_detail(1).await.unwrap();
+        assert_eq!(case1.case_info.status, "Resolved");
+        assert_eq!(case1.case_info.resolved_date.as_deref(), Some("2026-12-28"));
+        assert!(case1.case_info.is_chargeable);
+        assert_eq!(case1.case_info.time_spent_hours, Decimal::from_str("0.75").unwrap());
+        assert_eq!(case1.case_info.estimated_days, Decimal::from_str("0.25").unwrap());
+
+        // 6. case update -> reopen clears resolved_date and toggles chargeable false
+        let cli_upd_reopen = Cli::try_parse_from([
+            "ec-crm",
+            "case",
+            "update",
+            "--id",
+            "1",
+            "--status",
+            "InProgress",
+            "--chargeable",
+            "false",
+        ])
+        .unwrap();
+        execute_command(&cli_upd_reopen, &dal).await.unwrap();
+
+        let case1 = dal.get_support_case_detail(1).await.unwrap();
+        assert_eq!(case1.case_info.status, "InProgress");
+        assert_eq!(case1.case_info.resolved_date, None);
+        assert!(!case1.case_info.is_chargeable);
+
+        // 7. case delete-message
+        let cli_del_msg = Cli::try_parse_from([
+            "ec-crm",
+            "case",
+            "delete-message",
+            "--message-id",
+            &msg2_id_str,
+        ])
+        .unwrap();
+        execute_command(&cli_del_msg, &dal).await.unwrap();
+
+        let case1 = dal.get_support_case_detail(1).await.unwrap();
+        assert_eq!(case1.messages.len(), 1);
+        assert_eq!(case1.messages[0].body, "Line 1\nLine 2");
+
+        // 8. Verify CLI audit logs
+        let logs = dal.list_logs(50).await.unwrap();
+        for expected_action in [
+            "CREATE_SUPPORT_CASE",
+            "ADD_SUPPORT_CASE_MESSAGE",
+            "UPDATE_SUPPORT_CASE_MESSAGE",
+            "UPDATE_SUPPORT_CASE",
+            "DELETE_SUPPORT_CASE_MESSAGE",
+        ] {
+            assert!(
+                logs.iter()
+                    .any(|l| l.action == expected_action && l.actor_source == "CLI"),
+                "Expected CLI audit log action '{}' in {:?}",
+                expected_action,
+                logs.iter()
+                    .map(|l| (&l.action, &l.actor_source))
+                    .collect::<Vec<_>>()
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
 }

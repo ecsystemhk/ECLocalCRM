@@ -185,11 +185,37 @@ ec-crm --env production manday log `
   --by "Alex" `
   --dry-run
 
-# List, inspect, create, and deduct man-days on Support Cases
-ec-crm --env production case list --client-id 24 --only-active
+# List, inspect, create, update, attach files, and manage messages on Support Cases
+# (2-step vault attachments work directly via repeatable --attach without running `serve`)
+ec-crm --env production case list --customer-no "022" --only-active
 ec-crm --env production case get --id 1
-ec-crm --env production case create --customer-no "022" --title "Export CSV encoding issue" --priority High --chargeable
-ec-crm --env production case add-message --case-id 1 --sender "Alex" --body "Deployed hotfix and verified UTF-8 BOM."
+ec-crm --env production case create `
+  --customer-no "022" `
+  --title "Export CSV encoding issue" `
+  --category "Inquiry" `
+  --priority High `
+  --status Open `
+  --reported-by "Alice Wong" `
+  --assigned-to "Alex" `
+  --time-spent-hours "0.30" `
+  --opened-date "2026-12-28" `
+  --message "First line\nSecond line" `
+  --attach "C:\path\to\01_screenshot.png" `
+  --attach "error_log.txt=C:\path\to\raw.log"
+ec-crm --env production case update `
+  --id 1 `
+  --status Resolved `
+  --resolved-date "2026-12-28" `
+  --time-spent-hours "0.75" `
+  --chargeable false
+ec-crm --env production case add-message `
+  --case-id 1 `
+  --sender "Alex" `
+  --role InternalNote `
+  --body "Deployed hotfix and verified UTF-8 BOM." `
+  --attach "C:\path\to\verification.png"
+ec-crm --env production case update-message --message-id 2 --body "Updated investigation note."
+ec-crm --env production case delete-message --message-id 2
 ec-crm --env production case deduct-mandays --case-id 1 --days "0.50" --by "Alex"
 ```
 

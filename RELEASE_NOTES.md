@@ -1,11 +1,14 @@
-## ECLocalCRM v1.0.6 (Open Core Community Edition)
+## ECLocalCRM v1.0.7 (Open Core Community Edition)
 
 **ECLocalCRM** is a local-first, privacy-first desktop CRM, billing, and document management application for IT consultancies, software agencies, and retainer-based service SMEs — built with **Tauri 2.x**, **React + TypeScript**, **Rust**, and **SQLite (WAL mode)**.
 
-### What's New in v1.0.6
-- **Split-Run & Bilingual-Separator `Remarks` Heading Detection:** `is_standalone_empty_remarks_table` now joins adjacent inline Word XML runs (`<w:r><w:t>`) before checking heading labels and tokenizes across common punctuation separators (e.g., `備註 / Remarks`, `Remarks / 備註`, `備註 (Remarks)`), while still preserving any custom table containing non-heading static text or structural OpenXML elements.
-- **Sanitized Test Fixture Data:** Replaced a real-shaped bank account prefix in `ec-core` unit test `#8` with an obviously synthetic placeholder (`000-000-000`).
-- **Includes v1.0.5 & v1.0.4 Highlights:** Custom-template `Remarks` static-text safeguard, structural inter-table paragraph keep-list, structured MA invoice generation (`recurring_schedule_id`), Invoice blank-page fix, Classic Outlook compose font preservation, and bilingual loading spinners.
+### What's New in v1.0.7
+- **Full Support Case Headless CLI Parity (`ec-crm case`):**
+  - Extended `case create` with `--reported-by`, `--time-spent-hours`, `--opened-date`, `--resolved-date`, `--custom-case-number`, `--sender-role`, `--sender-name`, multiline `\n` normalization, and repeatable `--attach` (`<path>` or `<custom_name>=<path>`).
+  - Added `case update` (partial patch with `--clear-project-name`, `--chargeable <true|false>`, `--resolved-date`, and `--clear-resolved-date`).
+  - Added direct 2-step vault attachment staging (`--attach`) on `case create`, `case add-message`, and `case update-message` — no need to start `ec-crm serve`.
+  - Added `case update-message` and `case delete-message`, plus `get_case_message` on `SupportCaseRepository` and `--customer-no` / `--project-name` / `--only-chargeable` filters on `case list`.
+- **Includes v1.0.6 & v1.0.5 Highlights:** Split-run & bilingual-separator `Remarks` heading detection, sanitized test fixtures, custom-template `Remarks` static-text safeguard, structural inter-table paragraph keep-list, and structured MA invoice generation (`recurring_schedule_id`).
 
 ### Core Feature Highlights
 - **Client Directory & 360° Hub:** Optional Customer NOs, project scopes, visibility filters, and a 2-step staged attachments vault.

@@ -238,6 +238,7 @@ pub trait SupportCaseRepository: Send + Sync {
         input: AddCaseMessageInput,
         actor: ActorSource,
     ) -> CrmResult<SupportCaseMessage>;
+    async fn get_case_message(&self, message_id: i64) -> CrmResult<SupportCaseMessage>;
     async fn update_case_message(
         &self,
         message_id: i64,
@@ -6259,6 +6260,46 @@ impl SupportCaseRepository for SqliteDal {
             body: msg_row.get("body"),
             created_at: msg_row.get("created_at"),
             attachments: atts,
+        })
+    }
+
+    async fn get_case_message(&self, message_id: i64) -> CrmResult<SupportCaseMessage> {
+        let msg_row = sqlx::query("SELECT * FROM support_case_messages WHERE id = ?")
+            .bind(message_id)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or_else(|| {
+                CrmError::Validation(format!("Support case message {} not found", message_id))
+            })?;
+
+        let att_rows = sqlx::query(
+            "SELECT * FROM support_case_attachments WHERE message_id = ? ORDER BY id ASC",
+        )
+        .bind(message_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let attachments: Vec<SupportCaseAttachment> = att_rows
+            .into_iter()
+            .map(|r| SupportCaseAttachment {
+                id: r.get("id"),
+                case_id: r.get("case_id"),
+                message_id: r.get("message_id"),
+                file_name: r.get("file_name"),
+                file_path: r.get("file_path"),
+                file_size_bytes: r.get("file_size_bytes"),
+                mime_type: r.get("mime_type"),
+                created_at: r.get("created_at"),
+            })
+            .collect();
+
+        Ok(SupportCaseMessage {
+            id: msg_row.get("id"),
+            case_id: msg_row.get("case_id"),
+            sender_role: msg_row.get("sender_role"),
+            sender_name: msg_row.get("sender_name"),
+            body: msg_row.get("body"),
+            created_at: msg_row.get("created_at"),
+            attachments,
         })
     }
 
