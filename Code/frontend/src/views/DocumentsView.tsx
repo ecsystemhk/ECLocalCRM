@@ -11,6 +11,7 @@ import {
   FolderOpen,
   GitBranch,
   ImagePlus,
+  Loader2,
   Mail,
   Pencil,
   Plus,
@@ -134,6 +135,12 @@ export function DocumentsView({
   const [lineage, setLineage] = useState<Document[]>([]);
   const [compiledInfo, setCompiledInfo] = useState<CompiledDocumentArtifact | null>(null);
   const [pdfPreviewPath, setPdfPreviewPath] = useState<string | null>(null);
+  const [compilingPdf, setCompilingPdf] = useState(false);
+  const [draftingOutlook, setDraftingOutlook] = useState(false);
+  const [convertingInvoice, setConvertingInvoice] = useState(false);
+  const [creatingRevision, setCreatingRevision] = useState(false);
+  const [savingDoc, setSavingDoc] = useState(false);
+  const [savingPayment, setSavingPayment] = useState(false);
 
   // Create Document Drawer
   const [newDrawerOpen, setNewDrawerOpen] = useState(false);
@@ -617,7 +624,9 @@ export function DocumentsView({
       onToast(msg);
       return;
     }
+    if (savingDoc) return;
     setDocFormError(null);
+    setSavingDoc(true);
     try {
       const created = await createDocument({
         client_id: targetClientId,
@@ -653,6 +662,8 @@ export function DocumentsView({
       onToast(t('toastCreated'));
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingDoc(false);
     }
   }
 
@@ -895,7 +906,8 @@ export function DocumentsView({
 
   async function handleSaveDocMeta(e?: React.FormEvent) {
     if (e) e.preventDefault();
-    if (!selectedDoc) return;
+    if (!selectedDoc || savingDoc) return;
+    setSavingDoc(true);
     try {
       const cleanedEditItems = editItems.filter((it) => it.description.trim().length > 0);
       const updated = await updateDocumentMetadata(selectedDoc.id, {
@@ -923,22 +935,28 @@ export function DocumentsView({
       onToast(t('toastUpdated'));
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingDoc(false);
     }
   }
 
   async function handleCreateRevision() {
-    if (!selectedDoc) return;
+    if (!selectedDoc || creatingRevision) return;
+    setCreatingRevision(true);
     try {
       const rev = await createDocumentRevision(selectedDoc.id);
       await reloadData(rev.id);
       onToast(t('toastRevision'));
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCreatingRevision(false);
     }
   }
 
   async function handleConvertToInvoice() {
-    if (!selectedDoc) return;
+    if (!selectedDoc || convertingInvoice) return;
+    setConvertingInvoice(true);
     try {
       const inv = await convertQuotationToInvoice(selectedDoc.id);
       await syncDocToMandayQuota(inv, true);
@@ -946,6 +964,8 @@ export function DocumentsView({
       onToast(t('toastConverted'));
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setConvertingInvoice(false);
     }
   }
 
@@ -1004,7 +1024,9 @@ export function DocumentsView({
       onToast(msg);
       return;
     }
+    if (savingPayment) return;
     setPayFormError(null);
+    setSavingPayment(true);
     try {
       if (editingPaymentId !== null) {
         await updateDocumentPayment(editingPaymentId, {
@@ -1063,11 +1085,14 @@ export function DocumentsView({
       onToast(t('toastPaid'));
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingPayment(false);
     }
   }
 
   async function handleCompilePdf() {
-    if (!selectedDoc) return;
+    if (!selectedDoc || compilingPdf || draftingOutlook) return;
+    setCompilingPdf(true);
     try {
       const artifact = await compileDocumentFiles(selectedDoc.id);
       setCompiledInfo(artifact);
@@ -1075,6 +1100,8 @@ export function DocumentsView({
       onToast(t('toastCompiled'));
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCompilingPdf(false);
     }
   }
 
@@ -1325,12 +1352,17 @@ export function DocumentsView({
                     <button
                       type="button"
                       data-testid="doc-create-revision-btn"
+                      disabled={Boolean(selectedDoc.is_locked) || creatingRevision}
                       title={t('tooltipCreateRevision')}
                       onClick={handleCreateRevision}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      <GitBranch className="h-3.5 w-3.5 text-blue-600" />
-                      <span>{t('btnCreateRevision')}</span>
+                      {creatingRevision ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+                      ) : (
+                        <GitBranch className="h-3.5 w-3.5 text-blue-600" />
+                      )}
+                      <span>{creatingRevision ? t('btnCreatingRevision') : t('btnCreateRevision')}</span>
                     </button>
                     <div className="pointer-events-none absolute bottom-full left-0 z-30 mb-2 hidden w-64 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-normal leading-relaxed text-white shadow-lg group-hover:block">
                       {t('tooltipCreateRevision')}
@@ -1342,12 +1374,17 @@ export function DocumentsView({
                       <button
                         type="button"
                         data-testid="doc-convert-invoice-btn"
+                        disabled={convertingInvoice}
                         title={t('tooltipConvertInvoice')}
                         onClick={handleConvertToInvoice}
-                        className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+                        className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-70"
                       >
-                        <ArrowRightLeft className="h-3.5 w-3.5" />
-                        <span>{t('btnConvertInvoice')}</span>
+                        {convertingInvoice ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ArrowRightLeft className="h-3.5 w-3.5" />
+                        )}
+                        <span>{convertingInvoice ? t('btnConvertingInvoice') : t('btnConvertInvoice')}</span>
                       </button>
                       <div className="pointer-events-none absolute bottom-full left-0 z-30 mb-2 hidden w-64 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-normal leading-relaxed text-white shadow-lg group-hover:block">
                         {t('tooltipConvertInvoice')}
@@ -1452,17 +1489,25 @@ export function DocumentsView({
                     <button
                       type="button"
                       data-testid="doc-compile-pdf-btn"
-                      disabled={Boolean(selectedDoc.is_locked)}
+                      disabled={Boolean(selectedDoc.is_locked) || compilingPdf || draftingOutlook}
                       title={
                         selectedDoc.is_locked
                           ? t('tooltipHistoricalLocked')
                           : t('tooltipCompilePdf')
                       }
                       onClick={handleCompilePdf}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-white"
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60 ${
+                        compilingPdf
+                          ? 'border-blue-300 bg-blue-50 text-blue-700'
+                          : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100 disabled:hover:bg-white'
+                      }`}
                     >
-                      <FileOutput className="h-3.5 w-3.5 text-slate-700" />
-                      <span>{t('btnCompilePdf')}</span>
+                      {compilingPdf ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+                      ) : (
+                        <FileOutput className="h-3.5 w-3.5 text-slate-700" />
+                      )}
+                      <span>{compilingPdf ? t('btnCompilingPdf') : t('btnCompilePdf')}</span>
                     </button>
                     <div className="pointer-events-none absolute bottom-full left-0 z-30 mb-2 hidden w-64 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-normal leading-relaxed text-white shadow-lg group-hover:block">
                       {selectedDoc.is_locked
@@ -1475,18 +1520,31 @@ export function DocumentsView({
                     <button
                       type="button"
                       data-testid="doc-draft-outlook-btn"
+                      disabled={draftingOutlook || compilingPdf}
                       onClick={async () => {
+                        if (draftingOutlook || compilingPdf) return;
+                        setDraftingOutlook(true);
                         try {
                           const res = await draftOutlookEmail({ document_id: selectedDoc.id });
                           onToast(res.message);
                         } catch (err) {
                           onToast(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setDraftingOutlook(false);
                         }
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-100"
+                      className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-60 ${
+                        draftingOutlook
+                          ? 'border-blue-300 bg-blue-50 text-blue-700'
+                          : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
+                      }`}
                     >
-                      <Mail className="h-3.5 w-3.5 text-blue-600" />
-                      <span>{t('btnDraftOutlook')}</span>
+                      {draftingOutlook ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+                      ) : (
+                        <Mail className="h-3.5 w-3.5 text-blue-600" />
+                      )}
+                      <span>{draftingOutlook ? t('btnDraftingOutlook') : t('btnDraftOutlook')}</span>
                     </button>
                     <div className="pointer-events-none absolute bottom-full left-0 z-30 mb-2 hidden w-64 rounded-md bg-slate-900 px-2.5 py-1.5 text-[11px] font-normal leading-relaxed text-white shadow-lg group-hover:block">
                       {t('tooltipDraftOutlook')}
@@ -1533,6 +1591,25 @@ export function DocumentsView({
                   </div>
                 </div>
               </div>
+
+              {(compilingPdf || draftingOutlook) && (
+                <div
+                  data-testid="doc-compiling-progress-banner"
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center gap-3 rounded-lg border border-blue-200 border-l-4 border-l-blue-600 bg-blue-50/90 px-4 py-3 text-xs text-blue-950 shadow-sm"
+                >
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-600" />
+                  <div>
+                    <div className="font-semibold">
+                      {draftingOutlook
+                        ? t('draftingOutlookProgressTitle', { docNo: selectedDoc.doc_number })
+                        : t('compilingProgressTitle', { docNo: selectedDoc.doc_number })}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-blue-800">{t('compilingProgressHint')}</div>
+                  </div>
+                </div>
+              )}
 
               {deleteTargetDoc && (
                 <div
@@ -1868,15 +1945,29 @@ export function DocumentsView({
                   </div>
                 )}
 
-                {(selectedDoc.terms_conditions || selectedDoc.notes) && (
-                  <div className="mt-4 rounded-md border border-slate-200 bg-slate-50/70 p-3 text-xs">
-                    <div className="font-semibold text-slate-800">{t('a4RemarksHeading')}</div>
-                    <div className="mt-1 space-y-0.5 text-slate-700">
-                      {[selectedDoc.terms_conditions, selectedDoc.notes]
-                        .filter(Boolean)
-                        .join('\n')
-                        .split(/\r?\n/)
-                        .map((line, i) => {
+                {(() => {
+                  const visibleLines = [selectedDoc.terms_conditions, selectedDoc.notes]
+                    .filter(Boolean)
+                    .join('\n')
+                    .split(/\r?\n/)
+                    .map((l) => l.trim())
+                    .filter((l) => {
+                      if (!l) return false;
+                      if (selectedDoc.doc_type !== 'Invoice') return true;
+                      const lower = l.toLowerCase();
+                      return !(
+                        lower === 'recurring maintenance & retainer' ||
+                        lower.startsWith('generated from recurring schedule:') ||
+                        lower === 'auto-recorded on status paid' ||
+                        lower === 'recorded on status paid'
+                      );
+                    });
+                  if (visibleLines.length === 0) return null;
+                  return (
+                    <div className="mt-4 rounded-md border border-slate-200 bg-slate-50/70 p-3 text-xs">
+                      <div className="font-semibold text-slate-800">{t('a4RemarksHeading')}</div>
+                      <div className="mt-1 space-y-0.5 text-slate-700">
+                        {visibleLines.map((line, i) => {
                           const colonIdx = line.indexOf(':');
                           if (colonIdx > 0 && colonIdx <= 32) {
                             return (
@@ -1888,9 +1979,10 @@ export function DocumentsView({
                           }
                           return <div key={i}>{line}</div>;
                         })}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {selectedDoc.doc_type === 'Invoice' && docPayments.length > 0 && (
                   <div
@@ -2149,11 +2241,13 @@ export function DocumentsView({
             </button>
             <button
               type="button"
+              disabled={savingDoc}
               onClick={() => handleCreateDocument()}
               data-testid="save-doc-submit-btn"
-              className="rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+              className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {t('saveDocBtn')}
+              {savingDoc && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>{savingDoc ? t('savingDocBtn') : t('saveDocBtn')}</span>
             </button>
           </>
         }
@@ -2545,11 +2639,19 @@ export function DocumentsView({
             </button>
             <button
               type="button"
+              disabled={savingPayment}
               onClick={() => handleRecordPayment()}
               data-testid="confirm-payment-submit-btn"
-              className="rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
+              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {editingPaymentId !== null ? t('updatePaymentBtn') : t('savePaymentBtn')}
+              {savingPayment && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>
+                {savingPayment
+                  ? t('savingPaymentBtn')
+                  : editingPaymentId !== null
+                    ? t('updatePaymentBtn')
+                    : t('savePaymentBtn')}
+              </span>
             </button>
           </>
         }
@@ -2737,11 +2839,13 @@ export function DocumentsView({
             </button>
             <button
               type="button"
+              disabled={savingDoc}
               onClick={() => handleSaveDocMeta()}
               data-testid="save-doc-meta-btn"
-              className="rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+              className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {t('saveDocBtn')}
+              {savingDoc && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>{savingDoc ? t('savingDocBtn') : t('saveDocBtn')}</span>
             </button>
           </>
         }

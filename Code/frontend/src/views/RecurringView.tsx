@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CalendarClock, Cloud, DollarSign, FilePlus2, Layers, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
+import { CalendarClock, Cloud, DollarSign, FilePlus2, Layers, Loader2, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
 import {
   ActionTooltip,
   CurrencyDisplay,
@@ -591,11 +591,15 @@ export function RecurringView({
               <button
                 type="button"
                 data-testid={`recurring-create-invoice-${row.id}`}
-                disabled={generatingId === row.id}
+                disabled={generatingId !== null || batching}
                 onClick={() => void handleCreateInvoiceForSchedule(row)}
-                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+                className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <FilePlus2 className="h-3 w-3 text-blue-600" />
+                {generatingId === row.id ? (
+                  <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
+                ) : (
+                  <FilePlus2 className="h-3 w-3 text-blue-600" />
+                )}
                 <span className="whitespace-nowrap">
                   {generatingId === row.id ? t('creatingInvoiceBtn') : t('createInvoiceBtn')}
                 </span>
@@ -646,10 +650,14 @@ export function RecurringView({
               data-testid="recurring-batch-generate-btn"
               disabled={dueCount === 0 || batching}
               onClick={handleBatchGenerate}
-              className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 shadow-sm hover:bg-amber-100 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800 shadow-sm hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <Zap className="h-3.5 w-3.5" />
-              {t('batchGenerateBtn')} ({dueCount})
+              {batching ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Zap className="h-3.5 w-3.5" />
+              )}
+              <span>{batching ? t('batchGeneratingBtn') : `${t('batchGenerateBtn')} (${dueCount})`}</span>
             </button>
           </ActionTooltip>
           <ActionTooltip content={t('tooltipNewContract')} align="right" side="bottom">
@@ -1170,9 +1178,10 @@ export function RecurringView({
               type="submit"
               disabled={saving}
               data-testid="recurring-save-btn"
-              className="rounded-md bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {t('saveBtn')}
+              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>{saving ? t('savingBtn') : t('saveBtn')}</span>
             </button>
           </div>
         </form>

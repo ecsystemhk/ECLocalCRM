@@ -745,7 +745,8 @@ export function DashboardView({
               maximumFractionDigits: 2,
             }),
           })}
-          ctaLabel={batching ? '...' : t('batchGenerateBtn')}
+          ctaLabel={batching ? t('batchGeneratingBtn') : t('batchGenerateBtn')}
+          loading={batching}
           ctaTooltip={t('tooltipBatchGenerate')}
           onAction={handleBatchGenerateAll}
           testId="bill-ready-alert"

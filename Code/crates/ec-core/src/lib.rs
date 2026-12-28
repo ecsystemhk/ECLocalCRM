@@ -34,7 +34,7 @@ mod tests {
         assert!(status.ok);
         assert!(status.foreign_keys_enabled);
         assert!(status.table_count >= 20, "Expected at least 20 schema tables, found: {:?}", status.tables);
-        assert_eq!(status.backend_version, "V1.0.3");
+        assert_eq!(status.backend_version, "V1.0.4");
         assert_eq!(status.sql_revision, "REV006");
         assert!(status.quote_preview.starts_with("Q#"));
         assert!(status.invoice_preview.starts_with("INV#"));
@@ -3029,7 +3029,10 @@ mod tests {
 
                     let rem_tbl_start = tbl_re
                         .find_iter(&xml)
-                        .nth(3)
+                        .find(|m| {
+                            m.as_str().contains("{{TermsConditions}}")
+                                || m.as_str().contains("{{Notes}}")
+                        })
                         .expect("Remarks table")
                         .start();
                     xml.insert_str(
@@ -3314,24 +3317,39 @@ mod tests {
                 non_quote_type,
                 t2_rows.len()
             );
-            assert!(
-                nq_xml[tbls[2].end()..tbls[3].start()].contains(r#"w:type="page""#),
-                "{} must NOT strip page breaks before Remarks",
-                non_quote_type
-            );
+            if non_quote_type == "Receipt" {
+                assert!(
+                    nq_xml[tbls[2].end()..tbls[3].start()].contains(r#"w:type="page""#),
+                    "Receipt must NOT strip page breaks before Remarks"
+                );
+            } else {
+                assert!(
+                    nq_xml.contains("Standard invoice terms."),
+                    "Invoice with custom terms must preserve Remarks text"
+                );
+                assert!(
+                    !nq_xml.contains(r#"w:type="page""#),
+                    "Invoice without appendix must strip hardcoded page breaks before Remarks"
+                );
 
-            if non_quote_type == "Invoice" {
                 let inv_tc = tpls
                     .iter()
                     .find(|t| t.file_name == "Starter_Invoice_TC.docx")
                     .expect("Starter_Invoice_TC.docx");
+
+                // a. Custom customer-facing Invoice notes must remain visible with 7 Job Details blank rows intact and no page break
+                let custom_inv_doc = Document {
+                    terms_conditions: None,
+                    notes: Some("Customer PO# 88901 - Net 30".to_string()),
+                    ..nq_doc.clone()
+                };
                 let inv_tc_out = dal.config.vault_root.join("out_starter_invoice_tc.docx");
                 crate::docx_engine::DocxTemplateEngine::render_document(
                     std::path::Path::new(&inv_tc.file_path),
                     &inv_tc_out,
                     &company,
                     &client,
-                    &nq_doc,
+                    &custom_inv_doc,
                     "YYYY-MM-DD",
                     "always_2dp",
                     "HKD",
@@ -3352,6 +3370,55 @@ mod tests {
                     empty_rows >= 7,
                     "Starter_Invoice_TC.docx blank rows must remain untouched (found {})",
                     empty_rows
+                );
+                assert!(
+                    inv_tc_xml.contains("Customer PO# 88901 - Net 30")
+                        && inv_tc_xml.contains("備註 Remarks")
+                        && !inv_tc_xml.contains(r#"w:type="page""#),
+                    "Starter_Invoice_TC.docx custom notes must render Remarks without page break"
+                );
+
+                // b. Auto-generated MA invoice remarks must be hidden and the empty Remarks table omitted
+                let ma_inv_doc = Document {
+                    terms_conditions: Some("Recurring Maintenance & Retainer".to_string()),
+                    notes: Some("Generated from recurring schedule: GLDP (Portal)".to_string()),
+                    recurring_schedule_id: Some(5),
+                    ..nq_doc.clone()
+                };
+                let inv_ma_out = dal.config.vault_root.join("out_ma_starter_invoice_tc.docx");
+                crate::docx_engine::DocxTemplateEngine::render_document(
+                    std::path::Path::new(&inv_tc.file_path),
+                    &inv_ma_out,
+                    &company,
+                    &client,
+                    &ma_inv_doc,
+                    "YYYY-MM-DD",
+                    "always_2dp",
+                    "HKD",
+                )
+                .expect("render MA Starter_Invoice_TC.docx");
+                let mut inv_ma_xml = String::new();
+                zip::ZipArchive::new(std::fs::File::open(&inv_ma_out).unwrap())
+                    .unwrap()
+                    .by_name("word/document.xml")
+                    .unwrap()
+                    .read_to_string(&mut inv_ma_xml)
+                    .unwrap();
+                let ma_empty_rows = tr_re
+                    .find_iter(&inv_ma_xml)
+                    .filter(|m| tag_re.replace_all(m.as_str(), "").trim().is_empty())
+                    .count();
+                assert!(ma_empty_rows >= 7, "MA invoice blank Job Details rows must stay intact");
+                assert!(
+                    !inv_ma_xml.contains("Generated from recurring schedule")
+                        && !inv_ma_xml.contains("Recurring Maintenance &amp; Retainer")
+                        && !inv_ma_xml.contains("備註 Remarks")
+                        && !inv_ma_xml.contains(r#"w:type="page""#),
+                    "MA invoice must hide internal remarks, omit empty Remarks table, and strip page break"
+                );
+                assert!(
+                    inv_ma_xml.contains("Monthly Retainer") && inv_ma_xml.contains("6,000.00"),
+                    "MA invoice must keep items and total"
                 );
             }
         }
@@ -3430,7 +3497,10 @@ mod tests {
                     );
                     let rem_tbl_start = tbl_re
                         .find_iter(&xml)
-                        .nth(3)
+                        .find(|m| {
+                            m.as_str().contains("{{TermsConditions}}")
+                                || m.as_str().contains("{{Notes}}")
+                        })
                         .expect("Remarks table")
                         .start();
                     xml.insert_str(

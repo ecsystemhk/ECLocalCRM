@@ -10,6 +10,7 @@ import {
   FolderOpen,
   LifeBuoy,
   Link2Off,
+  Loader2,
   Paperclip,
   Pencil,
   Plus,
@@ -364,6 +365,7 @@ export function ClientsView({
   const [editLogDate, setEditLogDate] = useState('');
   const [editLogRef, setEditLogRef] = useState('');
   const [deleteTargetLog, setDeleteTargetLog] = useState<MandayLog | null>(null);
+  const [generatingClientMaId, setGeneratingClientMaId] = useState<number | null>(null);
 
   async function refreshClientMandays() {
     if (!selectedClient) return;
@@ -1883,7 +1885,10 @@ export function ClientsView({
             <button
               type="button"
               data-testid={`client-create-ma-invoice-${s.id}`}
+              disabled={generatingClientMaId !== null}
               onClick={async () => {
+                if (generatingClientMaId !== null) return;
+                setGeneratingClientMaId(s.id);
                 try {
                   const res = await generateRecurringScheduleInvoice(s.id);
                   const formattedAmt = `${primaryCurrency} ${Number(res.invoice.total_amount || 0).toLocaleString('en-HK', {
@@ -1905,12 +1910,20 @@ export function ClientsView({
                   setAllDocuments((prev) => [res.invoice, ...prev]);
                 } catch (err) {
                   onToast(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setGeneratingClientMaId(null);
                 }
               }}
-              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <FilePlus2 className="h-3 w-3 text-blue-600" />
-              <span className="whitespace-nowrap">{t('recurring:createInvoiceBtn')}</span>
+              {generatingClientMaId === s.id ? (
+                <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
+              ) : (
+                <FilePlus2 className="h-3 w-3 text-blue-600" />
+              )}
+              <span className="whitespace-nowrap">
+                {generatingClientMaId === s.id ? t('recurring:creatingInvoiceBtn') : t('recurring:createInvoiceBtn')}
+              </span>
             </button>
           )}
           <button

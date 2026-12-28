@@ -300,10 +300,12 @@ impl DocxTemplateEngine {
                     xml = Self::reorder_due_date_after_issue_date(&xml);
                     xml = Self::apply_bill_to_contact_block(&xml, client);
                     xml = Self::apply_quotation_prepared_blocks(&xml, company, client, doc);
-                    if doc.doc_type.eq_ignore_ascii_case("Quotation") {
-                        if !doc.manday_table_mode {
-                            xml = Self::clean_quotation_item_table_rows(&xml, doc);
-                        }
+                    if doc.doc_type.eq_ignore_ascii_case("Quotation") && !doc.manday_table_mode {
+                        xml = Self::clean_quotation_item_table_rows(&xml, doc);
+                    }
+                    if doc.doc_type.eq_ignore_ascii_case("Quotation")
+                        || doc.doc_type.eq_ignore_ascii_case("Invoice")
+                    {
                         xml = Self::sync_remarks_page_break(&xml, appendix_img.is_some());
                     }
                 }
@@ -671,6 +673,17 @@ impl DocxTemplateEngine {
         pg_h.saturating_sub(top_mar + bottom_mar)
     }
 
+    fn is_internal_invoice_remark_line(doc: &Document, line: &str) -> bool {
+        if !doc.doc_type.eq_ignore_ascii_case("Invoice") {
+            return false;
+        }
+        let lower = line.trim().to_ascii_lowercase();
+        lower == "recurring maintenance & retainer"
+            || lower.starts_with("generated from recurring schedule:")
+            || lower == "auto-recorded on status paid"
+            || lower == "recorded on status paid"
+    }
+
     fn apply_remarks_and_appendix(
         xml: &str,
         doc: &Document,
@@ -684,14 +697,14 @@ impl DocxTemplateEngine {
         let tc_lines: Vec<String> = tc_terms
             .lines()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && !Self::is_internal_invoice_remark_line(doc, s))
             .map(str::to_string)
             .collect();
         let raw_notes = doc.notes.as_deref().unwrap_or("").replace("\r\n", "\n");
         let note_lines: Vec<String> = raw_notes
             .lines()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && !Self::is_internal_invoice_remark_line(doc, s))
             .map(str::to_string)
             .collect();
 
@@ -719,6 +732,44 @@ impl DocxTemplateEngine {
             .find("{{Notes}}")
             .or_else(|| xml.find("{{TermsConditions}}"))
         {
+            if doc.doc_type.eq_ignore_ascii_case("Invoice")
+                && combined_lines.is_empty()
+                && appendix_dims.is_none()
+            {
+                if let Some(rem_tbl_start) = Self::rfind_xml_tag(&xml[..anchor_idx], "w:tbl") {
+                    if let Some(rem_tbl_end) =
+                        Self::find_matching_xml_close(xml, rem_tbl_start, "w:tbl")
+                    {
+                        if rem_tbl_end > anchor_idx {
+                            let rem_tbl_xml = &xml[rem_tbl_start..rem_tbl_end];
+                            if !rem_tbl_xml.contains("{{ItemDescription}}")
+                                && !rem_tbl_xml.contains("{{PaymentNotes}}")
+                                && !rem_tbl_xml.contains("{{GrandTotal}}")
+                            {
+                                let mut strip_end = rem_tbl_end;
+                                let tail = &xml[rem_tbl_end..];
+                                let leading_ws = tail.len() - tail.trim_start().len();
+                                let trimmed_tail = &tail[leading_ws..];
+                                if trimmed_tail.starts_with("<w:p") {
+                                    if let Some(p_mat) = Self::xml_para_re().find(trimmed_tail) {
+                                        if p_mat.start() == 0 {
+                                            let p_str = p_mat.as_str();
+                                            let plain = Self::xml_tag_re().replace_all(p_str, "");
+                                            if plain.trim().is_empty()
+                                                && !p_str.contains("<w:br")
+                                                && !p_str.contains("<w:drawing")
+                                            {
+                                                strip_end += leading_ws + p_mat.end();
+                                            }
+                                        }
+                                    }
+                                }
+                                return format!("{}{}", &xml[..rem_tbl_start], &xml[strip_end..]);
+                            }
+                        }
+                    }
+                }
+            }
             if let Some(tc_open) = Self::rfind_xml_tag(&xml[..anchor_idx], "w:tc") {
                 if !xml[tc_open..anchor_idx].contains("</w:tc>") {
                     if let Some(tc_close_rel) = xml[anchor_idx..].find("</w:tc>") {
@@ -1700,9 +1751,6 @@ impl DocxTemplateEngine {
             let mut rebuilt = p_re
                 .replace_all(between, |caps: &regex::Captures| {
                     let p_str = &caps[0];
-                    if !page_br_re.is_match(p_str) && !page_bb_re.is_match(p_str) {
-                        return p_str.to_string();
-                    }
                     let without_br = page_br_re.replace_all(p_str, "");
                     let cleaned = page_bb_re.replace_all(&without_br, "").to_string();
                     let plain = tag_re.replace_all(&cleaned, "");
@@ -1713,7 +1761,7 @@ impl DocxTemplateEngine {
                     }
                 })
                 .to_string();
-            if !rebuilt.contains("<w:p") {
+            if !p_re.is_match(&rebuilt) {
                 rebuilt.push_str(
                     r#"<w:p><w:pPr><w:rPr><w:sz w:val="20"/></w:rPr></w:pPr></w:p>"#,
                 );
@@ -1740,13 +1788,12 @@ impl DocxTemplateEngine {
         let Some(desc_idx) = xml.find("{{ItemDescription}}") else {
             return xml.to_string();
         };
-        let Some(tbl_start) = xml[..desc_idx].rfind("<w:tbl") else {
+        let Some(tbl_start) = Self::rfind_xml_tag(&xml[..desc_idx], "w:tbl") else {
             return xml.to_string();
         };
-        let Some(tbl_end_rel) = xml[tbl_start..].find("</w:tbl>") else {
+        let Some(tbl_end) = Self::find_matching_xml_close(xml, tbl_start, "w:tbl") else {
             return xml.to_string();
         };
-        let tbl_end = tbl_start + tbl_end_rel + "</w:tbl>".len();
         let tbl_xml = &xml[tbl_start..tbl_end];
 
         let tr_re = Regex::new(r"(?s)<w:tr\b[^>]*>.*?</w:tr>").unwrap();

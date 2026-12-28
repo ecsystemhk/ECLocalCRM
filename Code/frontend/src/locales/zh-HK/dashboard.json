@@ -5,6 +5,7 @@
   "liveBillReadyTitle": "共有 {{count}} 份定期維護合約 (MA) 到期可開立發票",
   "liveBillReadyDesc": "待開立總金額：{{currency}} {{amount}}",
   "batchGenerateBtn": "一鍵批量開立所有發票",
+  "batchGeneratingBtn": "正在批量開立發票...",
   "tooltipBatchGenerate": "一鍵為所有到期的定期維護合約 (MA) 自動產生發票草稿，並推進下次開票日期。",
   "batchGeneratedToast": "已成功開立 {{count}} 張定期發票並推進下次開票日期。",
   "viewDocumentsAction": "前往文件中心 →",

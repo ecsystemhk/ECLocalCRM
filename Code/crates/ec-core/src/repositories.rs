@@ -7783,11 +7783,61 @@ impl IntegrationRepository for SqliteDal {
             const CREATE_NO_WINDOW: u32 = 0x08000000;
             const PS_OUTLOOK_DRAFT: &str = r#"
 try {
-    $ol = New-Object -ComObject Outlook.Application
+    $ol = try {
+        [System.Runtime.InteropServices.Marshal]::GetActiveObject('Outlook.Application')
+    } catch {
+        New-Object -ComObject Outlook.Application
+    }
     $mail = $ol.CreateItem(0)
     $mail.To = $env:EC_CRM_MAIL_TO
     $mail.Subject = $env:EC_CRM_MAIL_SUBJECT
-    $mail.Body = $env:EC_CRM_MAIL_BODY
+    $rawBody = [string]$env:EC_CRM_MAIL_BODY
+    $null = $mail.GetInspector
+    $origHtml = [string]$mail.HTMLBody
+    if ($mail.BodyFormat -eq 2 -and -not [string]::IsNullOrWhiteSpace($origHtml) -and $origHtml -match '(?is)<body\b[^>]*>') {
+        $styleClass = ''
+        if ($origHtml -match '(?is)span\.(EmailStyle\d+)\s*\{[^}]*mso-style-type:\s*personal-compose') {
+            $styleClass = $Matches[1]
+        }
+        $spanOpen = if ($styleClass) { "<span class=$styleClass>" } else { '<span>' }
+        $initPattern = '(?is)(<div\b[^>]*class=[\x22\x27]?WordSection1[\x22\x27]?[^>]*>)\s*<p\b[^>]*class=[\x22\x27]?MsoNormal[\x22\x27]?[^>]*>(<span\b[^>]*>)?(?:<o:p>)?&nbsp;(?:</o:p>)?(?:</span>)?</p>'
+        $initMatch = [regex]::Match($origHtml, $initPattern)
+        if ($initMatch.Success -and $initMatch.Groups[2].Success) {
+            $initSpan = $initMatch.Groups[2].Value
+            if ($styleClass -and $initSpan -notmatch '(?i)\bclass=') {
+                $spanOpen = $initSpan -replace '(?i)^<span\b', "<span class=$styleClass"
+            } else {
+                $spanOpen = $initSpan
+            }
+        }
+        $norm = $rawBody -replace "`r`n", "`n" -replace "`r", "`n"
+        $lines = $norm -split "`n"
+        $paras = ($lines | ForEach-Object {
+            if ([string]::IsNullOrEmpty($_)) {
+                "<p class=MsoNormal>${spanOpen}<o:p>&nbsp;</o:p></span></p>"
+            } else {
+                $enc = [System.Net.WebUtility]::HtmlEncode($_)
+                "<p class=MsoNormal>${spanOpen}${enc}<o:p></o:p></span></p>"
+            }
+        }) -join "`r`n"
+        if ($initMatch.Success) {
+            $prefixEnd = $initMatch.Groups[1].Index + $initMatch.Groups[1].Length
+            $suffixStart = $initMatch.Index + $initMatch.Length
+            $mail.HTMLBody = $origHtml.Substring(0, $prefixEnd) + $paras + $origHtml.Substring($suffixStart)
+        } else {
+            $wsMatch = [regex]::Match($origHtml, '(?is)<div\b[^>]*class=[\x22\x27]?WordSection1[\x22\x27]?[^>]*>')
+            if ($wsMatch.Success) {
+                $ins = $wsMatch.Index + $wsMatch.Length
+                $mail.HTMLBody = $origHtml.Substring(0, $ins) + $paras + $origHtml.Substring($ins)
+            } else {
+                $bMatch = [regex]::Match($origHtml, '(?is)<body\b[^>]*>')
+                $ins = $bMatch.Index + $bMatch.Length
+                $mail.HTMLBody = $origHtml.Substring(0, $ins) + $paras + $origHtml.Substring($ins)
+            }
+        }
+    } else {
+        $mail.Body = $rawBody
+    }
     $att = $env:EC_CRM_MAIL_ATTACHMENT
     if (-not [string]::IsNullOrWhiteSpace($att) -and (Test-Path -LiteralPath $att)) {
         [void]$mail.Attachments.Add($att)

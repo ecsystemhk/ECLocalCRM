@@ -1,12 +1,13 @@
-## ECLocalCRM v1.0.3 (Open Core Community Edition)
+## ECLocalCRM v1.0.4 (Open Core Community Edition)
 
 **ECLocalCRM** is a local-first, privacy-first desktop CRM, billing, and document management application for IT consultancies, software agencies, and retainer-based service SMEs — built with **Tauri 2.x**, **React + TypeScript**, **Rust**, and **SQLite (WAL mode)**.
 
-### What's New in v1.0.3
-- **Quotation-Only Cleanup Guard:** Scoped item-table row stripping (`clean_quotation_item_table_rows`) and conditional `Remarks` page-break synchronization (`sync_remarks_page_break`) strictly to `Quotation` documents so `Invoice` and `Receipt` templates are never modified.
-- **Custom `"Net Total"` / `"折後總計"` Template Safeguard:** Preserves a Quotation template's `"Net Total"` / `"折後總計"` row whenever it is the sole `{{GrandTotal}}` row in the table, while still removing redundant intermediate summary rows in legacy templates.
-- **Non-Destructive Page-Break & Nested-Table XML Parsing:** Strips `<w:br w:type="page"/>` and `<w:pageBreakBefore/>` without deleting any surrounding paragraph text, tracks nested `<w:tbl>` / `<w:tr>` depth accurately, and caches XML cleanup regexes with `OnceLock`.
-- **Includes v1.0.2 Quotation Layout Improvements:** Cleaned starter Quotation templates (zero legacy filler rows or `Additional Items`), dynamic `Remarks` placement (immediately below items when no Appendix image is attached, Page 2 when an Appendix diagram is attached), and cross-platform `cargo test` compatibility.
+### What's New in v1.0.4
+- **Invoice Page-Break & Remarks Cleanup:** Eliminates blank intermediate pages before `Remarks` on multi-item Invoices (collapsing stacked legacy break paragraphs at both compile time and in `Starter_Invoice_TC.docx`) and hides internal auto-generated recurring MA notes from compiled Invoices & live A4 previews (while keeping custom customer-facing Invoice notes visible).
+- **Outlook Default Compose Font Preservation:** Preserves your configured Microsoft Outlook HTML stationery, personal compose font/size, and default signature when drafting emails instead of replacing the message body with unstyled plain-text HTML (`12pt` fallback).
+- **Visual Progress & Loading Spinners:** Added clear spinning indicators, double-click guards, and an in-workspace compilation progress banner across Word/PDF generation, Outlook drafting, Quotation-to-Invoice conversion, revision creation, document/payment saving, and Recurring MA batch/single invoice creation.
+- **OpenXML Parser Polish:** Applied nested-table safe bounds to `strip_qty_and_price_columns`, regex-validated spacer checks in `sync_remarks_page_break`, and content-based Remarks-table lookups in unit tests.
+- **Includes v1.0.3 Improvements:** Quotation-only item cleanup guard, custom `"Net Total"` / `"折後總計"` total-row safeguard, non-destructive page-break stripping, and `OnceLock`-cached XML regexes.
 
 ### Core Feature Highlights
 - **Client Directory & 360° Hub:** Optional Customer NOs, project scopes, visibility filters, and a 2-step staged attachments vault.

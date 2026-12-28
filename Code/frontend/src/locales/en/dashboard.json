@@ -5,6 +5,7 @@
   "liveBillReadyTitle": "{{count}} Recurring Maintenance (MA) contract(s) due for billing",
   "liveBillReadyDesc": "Total bill-ready amount: {{currency}} {{amount}}",
   "batchGenerateBtn": "Batch Generate All Invoices",
+  "batchGeneratingBtn": "Generating Invoices...",
   "tooltipBatchGenerate": "Automatically generate draft Invoices for all due Recurring MA contracts and advance their next billing dates.",
   "batchGeneratedToast": "Generated {{count}} recurring invoice(s) and advanced billing dates.",
   "viewDocumentsAction": "View Documents →",

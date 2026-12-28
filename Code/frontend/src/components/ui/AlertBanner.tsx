@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertCircle, ArrowRight } from 'lucide-react';
+import { AlertCircle, ArrowRight, Loader2 } from 'lucide-react';
 
 interface AlertBannerProps {
   title: string;
@@ -7,6 +7,8 @@ interface AlertBannerProps {
   ctaLabel: string;
   ctaTooltip?: string;
   onAction: () => void;
+  loading?: boolean;
+  disabled?: boolean;
   variant?: 'info' | 'warning';
   testId?: string;
 }
@@ -17,6 +19,8 @@ export function AlertBanner({
   ctaLabel,
   ctaTooltip,
   onAction,
+  loading = false,
+  disabled = false,
   variant = 'warning',
   testId,
 }: AlertBannerProps) {
@@ -43,11 +47,16 @@ export function AlertBanner({
         <button
           type="button"
           title={ctaTooltip}
+          disabled={disabled || loading}
           onClick={onAction}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-blue-600 bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-blue-600 bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-75"
         >
           <span>{ctaLabel}</span>
-          <ArrowRight className="h-3.5 w-3.5" />
+          {loading ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <ArrowRight className="h-3.5 w-3.5" />
+          )}
         </button>
         {ctaTooltip && (
           <div className="pointer-events-none absolute right-0 top-full z-40 mt-2 hidden w-64 rounded-md bg-slate-900 px-2.5 py-1.5 text-left text-[11px] font-normal leading-relaxed text-white shadow-lg group-hover:block">
