@@ -214,6 +214,13 @@ ec-crm --env production case add-message `
   --role InternalNote `
   --body "Deployed hotfix and verified UTF-8 BOM." `
   --attach "C:\path\to\verification.png"
+# For multi-paragraph notes containing Windows paths (e.g. C:\new\folder, \\nas01\share),
+# prefer --message-file (on case create) or --body-file (on add-message / update-message)
+ec-crm --env production case add-message `
+  --case-id 1 `
+  --sender "Alex" `
+  --role InternalNote `
+  --body-file "C:\path\to\note.txt"
 ec-crm --env production case update-message --message-id 2 --body "Updated investigation note."
 ec-crm --env production case delete-message --message-id 2
 ec-crm --env production case deduct-mandays --case-id 1 --days "0.50" --by "Alex"

@@ -1158,6 +1158,8 @@ pub struct CreateSupportCaseInput {
     #[serde(default)]
     pub time_spent_hours: Option<Decimal>,
     pub opened_date: Option<String>,
+    #[serde(default)]
+    pub resolved_date: Option<String>,
     pub initial_message: Option<String>,
     pub initial_sender_role: Option<String>,
     pub initial_sender_name: Option<String>,

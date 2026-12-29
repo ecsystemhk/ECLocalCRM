@@ -585,8 +585,11 @@ enum CaseCommands {
         sender_role: Option<String>,
         #[arg(long)]
         sender_name: Option<String>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "message_file")]
         message: Option<String>,
+        /// Read initial message verbatim from a UTF-8 text file (preserves Windows paths & multiline text)
+        #[arg(long, conflicts_with = "message")]
+        message_file: Option<PathBuf>,
         /// Attach file(s) to the initial message (repeatable; supports <custom_name>=<path> or <path>)
         #[arg(long = "attach")]
         attach: Vec<String>,
@@ -632,8 +635,11 @@ enum CaseCommands {
         sender: String,
         #[arg(long, default_value = "Staff")]
         role: String,
-        #[arg(long, default_value = "")]
-        body: String,
+        #[arg(long, conflicts_with = "body_file")]
+        body: Option<String>,
+        /// Read message body verbatim from a UTF-8 text file (preserves Windows paths & multiline text)
+        #[arg(long, conflicts_with = "body")]
+        body_file: Option<PathBuf>,
         /// Attach file(s) to this message (repeatable; supports <custom_name>=<path> or <path>)
         #[arg(long = "attach")]
         attach: Vec<String>,
@@ -646,8 +652,11 @@ enum CaseCommands {
         sender: Option<String>,
         #[arg(long)]
         role: Option<String>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "body_file")]
         body: Option<String>,
+        /// Read updated message body verbatim from a UTF-8 text file (preserves Windows paths & multiline text)
+        #[arg(long, conflicts_with = "body")]
+        body_file: Option<PathBuf>,
         /// Attach additional file(s) to this message (repeatable; supports <custom_name>=<path> or <path>)
         #[arg(long = "attach")]
         attach: Vec<String>,
@@ -830,8 +839,159 @@ struct CliUpdateDocumentJson {
     is_locked: Option<bool>,
 }
 
+fn read_cli_text_file(path: &std::path::Path) -> CrmResult<String> {
+    let raw = std::fs::read_to_string(path).map_err(|e| {
+        CrmError::Validation(format!("Failed to read text file '{}': {}", path.display(), e))
+    })?;
+    let stripped = raw.strip_prefix('\u{feff}').unwrap_or(&raw);
+    Ok(stripped.replace("\r\n", "\n"))
+}
+
+fn is_windows_path_backslash(s: &str, bs_pos: usize) -> bool {
+    let bytes = s.as_bytes();
+    let tok_start = s[..bs_pos]
+        .rfind(|c: char| c.is_whitespace())
+        .map(|i| i + s[i..].chars().next().map(|ch| ch.len_utf8()).unwrap_or(1))
+        .unwrap_or(0);
+    let tok_end = s[bs_pos..]
+        .find(|c: char| c.is_whitespace())
+        .map(|rel| bs_pos + rel)
+        .unwrap_or(s.len());
+    let raw_tok = &s[tok_start..tok_end];
+    let lead_trim = raw_tok
+        .find(|c: char| !matches!(c, '(' | '[' | '<' | '"' | '\''))
+        .unwrap_or(raw_tok.len());
+    let tok_abs_start = tok_start + lead_trim;
+    let tok = &s[tok_abs_start..tok_end];
+
+    let tok_bytes = tok.as_bytes();
+    let is_drive_path = tok_bytes.len() >= 3
+        && tok_bytes[0].is_ascii_alphabetic()
+        && tok_bytes[1] == b':'
+        && tok_bytes[2] == b'\\';
+    let is_unc_path = tok_bytes.len() >= 4
+        && tok_bytes[0] == b'\\'
+        && tok_bytes[1] == b'\\'
+        && (tok_bytes[2].is_ascii_alphanumeric()
+            || matches!(tok_bytes[2], b'.' | b'_' | b'-'))
+        && tok[2..].contains('\\');
+    let rel_pos = bs_pos.saturating_sub(tok_abs_start);
+    let is_rel_dot_prefix = (tok.starts_with(r".\") && rel_pos == 1)
+        || (tok.starts_with(r"..\") && rel_pos == 2);
+
+    if is_rel_dot_prefix {
+        return true;
+    }
+
+    if bs_pos > tok_abs_start {
+        let prev_char = s[tok_abs_start..bs_pos].chars().last();
+        let is_drive_colon = rel_pos == 2 && is_drive_path;
+        if let Some(ch) = prev_char {
+            if matches!(ch, '.' | ',' | ';' | '!' | '?' | ')' | ']' | '"' | '\'')
+                || (ch == ':' && !is_drive_colon)
+            {
+                return false;
+            }
+        }
+        // Treat `\n` right after a filename extension (e.g. `config.json\nDone`) as a line break
+        // when nothing after `\n` contains another path separator.
+        let segment_before = tok[..rel_pos].rsplit('\\').next().unwrap_or("");
+        let rest_after = &tok[rel_pos + 1..];
+        if !rest_after.contains('\\') {
+            if let Some((_, ext)) = segment_before.rsplit_once('.') {
+                if (2..=5).contains(&ext.len())
+                    && ext.bytes().all(|b| b.is_ascii_alphabetic())
+                    && segment_before.len() > ext.len() + 1
+                {
+                    return false;
+                }
+            }
+        }
+    }
+
+    if is_drive_path || is_unc_path {
+        return true;
+    }
+
+    if tok.starts_with(r".\") || tok.starts_with(r"..\") {
+        return true;
+    }
+
+    let mut i = 0;
+    while i < tok_bytes.len() {
+        if tok_bytes[i] == b'\\' {
+            if i + 1 < tok_bytes.len() && tok_bytes[i + 1] == b'\\' {
+                i += 2;
+                continue;
+            }
+            let abs = tok_abs_start + i;
+            if abs != bs_pos {
+                let next = tok_bytes.get(i + 1).copied();
+                let is_esc_rn = next == Some(b'r')
+                    && tok_bytes.get(i + 2) == Some(&b'\\')
+                    && tok_bytes.get(i + 3) == Some(&b'n');
+                if next != Some(b'n') && !is_esc_rn {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    let _ = bytes;
+    false
+}
+
 fn normalize_cli_multiline(s: &str) -> String {
-    s.replace("\\r\\n", "\n").replace("\\n", "\n")
+    if s.contains('\n') {
+        return s.replace("\r\n", "\n");
+    }
+    let mut out = String::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' {
+            if i + 1 < bytes.len() && bytes[i + 1] == b'\\' {
+                if i + 2 < bytes.len() && bytes[i + 2] == b'n' && !is_windows_path_backslash(s, i) {
+                    out.push_str(r"\n");
+                    i += 3;
+                    continue;
+                }
+                if i + 5 < bytes.len()
+                    && bytes[i + 2] == b'r'
+                    && bytes[i + 3] == b'\\'
+                    && bytes[i + 4] == b'\\'
+                    && bytes[i + 5] == b'n'
+                    && !is_windows_path_backslash(s, i)
+                {
+                    out.push_str(r"\r\n");
+                    i += 6;
+                    continue;
+                }
+                out.push_str(r"\\");
+                i += 2;
+                continue;
+            }
+            if i + 3 < bytes.len()
+                && bytes[i + 1] == b'r'
+                && bytes[i + 2] == b'\\'
+                && bytes[i + 3] == b'n'
+                && !is_windows_path_backslash(s, i)
+            {
+                out.push('\n');
+                i += 4;
+                continue;
+            }
+            if i + 1 < bytes.len() && bytes[i + 1] == b'n' && !is_windows_path_backslash(s, i) {
+                out.push('\n');
+                i += 2;
+                continue;
+            }
+        }
+        let ch = s[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn read_json_arg_or_file<T: serde::de::DeserializeOwned>(raw: &str) -> CrmResult<T> {
@@ -925,6 +1085,21 @@ async fn stage_cli_attachments(dal: &SqliteDal, specs: &[String]) -> CrmResult<V
                 })?;
             (name, p)
         };
+        let meta = std::fs::metadata(&file_path).map_err(|e| {
+            CrmError::Validation(format!(
+                "Failed to access attachment '{}': {}",
+                file_path.display(),
+                e
+            ))
+        })?;
+        const MAX_CLI_ATTACHMENT_BYTES: u64 = 50 * 1024 * 1024;
+        if meta.len() > MAX_CLI_ATTACHMENT_BYTES {
+            return Err(CrmError::Validation(format!(
+                "Attachment '{}' exceeds the 50 MB limit ({} bytes).",
+                file_path.display(),
+                meta.len()
+            )));
+        }
         let bytes = std::fs::read(&file_path).map_err(|e| {
             CrmError::Validation(format!(
                 "Failed to read attachment '{}': {}",
@@ -1440,6 +1615,38 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                 let eff_clear_appendix = *clear_appendix
                     || json_cfg.as_ref().and_then(|c| c.clear_appendix).unwrap_or(false);
 
+                let eff_discount_val = eff_discount
+                    .unwrap_or(existing.discount_amount)
+                    .round_dp(2);
+                let eff_total_amount = if let Some(ref new_items) = items {
+                    if !new_items.is_empty() {
+                        let calc_sub: Decimal = new_items
+                            .iter()
+                            .map(|it| {
+                                let factor =
+                                    Decimal::ONE - (it.discount_rate / Decimal::from(100));
+                                (it.quantity * it.unit_price * factor).round_dp(2)
+                            })
+                            .sum();
+                        (calc_sub.round_dp(2) - eff_discount_val)
+                            .max(Decimal::ZERO)
+                            .round_dp(2)
+                    } else {
+                        existing.total_amount
+                    }
+                } else if discount.is_some()
+                    || json_cfg
+                        .as_ref()
+                        .and_then(|c| c.discount_amount)
+                        .is_some()
+                {
+                    (existing.subtotal - eff_discount_val)
+                        .max(Decimal::ZERO)
+                        .round_dp(2)
+                } else {
+                    existing.total_amount
+                };
+
                 let updated = dal
                     .update_document_metadata(
                         *id,
@@ -1452,7 +1659,7 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                                 .clone()
                                 .or_else(|| json_cfg.as_ref().and_then(|c| c.status.clone()))
                                 .unwrap_or(existing.status),
-                            total_amount: existing.total_amount,
+                            total_amount: eff_total_amount,
                             notes: notes
                                 .as_deref()
                                 .map(normalize_cli_multiline)
@@ -1972,6 +2179,7 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                     sender_role,
                     sender_name,
                     message,
+                    message_file,
                     attach,
                 } => {
                     let client = resolve_client(dal, *client_id, customer_no.as_deref()).await?;
@@ -2029,14 +2237,18 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                         .filter(|s| !s.is_empty())
                         .map(str::to_string)
                         .unwrap_or_else(&local_today_str);
-                    let eff_message = message.as_deref().map(normalize_cli_multiline);
+                    let eff_message = if let Some(path) = message_file {
+                        Some(read_cli_text_file(path)?)
+                    } else {
+                        message.as_deref().map(normalize_cli_multiline)
+                    };
                     let clean_resolved = resolved_date
                         .as_deref()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_string);
 
-                    let mut detail = dal
+                    let detail = dal
                         .create_support_case(
                             CreateSupportCaseInput {
                                 client_id: client.id,
@@ -2052,6 +2264,7 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                                 estimated_days: est,
                                 time_spent_hours: spent,
                                 opened_date: Some(eff_opened),
+                                resolved_date: clean_resolved,
                                 initial_message: eff_message,
                                 initial_sender_role: Some(eff_sender_role),
                                 initial_sender_name: eff_sender_name,
@@ -2060,32 +2273,6 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                             ActorSource::Cli,
                         )
                         .await?;
-
-                    if clean_resolved.is_some()
-                        || matches!(detail.case_info.status.as_str(), "Resolved" | "Closed")
-                    {
-                        let ci = detail.case_info;
-                        detail = dal
-                            .update_support_case(
-                                ci.id,
-                                UpdateSupportCaseInput {
-                                    project_name: ci.project_name,
-                                    title: ci.title,
-                                    category: ci.category,
-                                    priority: ci.priority,
-                                    status: ci.status,
-                                    reported_by: ci.reported_by,
-                                    assigned_to: ci.assigned_to,
-                                    is_chargeable: ci.is_chargeable,
-                                    estimated_days: ci.estimated_days,
-                                    time_spent_hours: Some(ci.time_spent_hours),
-                                    opened_date: ci.opened_date,
-                                    resolved_date: clean_resolved.or_else(|| Some(local_today_str())),
-                                },
-                                ActorSource::Cli,
-                            )
-                            .await?;
-                    }
                     println!("{}", serde_json::to_string_pretty(&detail).unwrap());
                 }
                 CaseCommands::Update {
@@ -2224,10 +2411,17 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                     sender,
                     role,
                     body,
+                    body_file,
                     attach,
                 } => {
                     let staged_file_ids = stage_cli_attachments(dal, attach).await?;
-                    let normalized_body = normalize_cli_multiline(body);
+                    let normalized_body = if let Some(path) = body_file {
+                        read_cli_text_file(path)?
+                    } else {
+                        body.as_deref()
+                            .map(normalize_cli_multiline)
+                            .unwrap_or_default()
+                    };
                     let msg = dal
                         .add_case_message(
                             *case_id,
@@ -2247,6 +2441,7 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                     sender,
                     role,
                     body,
+                    body_file,
                     attach,
                     delete_attachment_ids,
                 } => {
@@ -2254,10 +2449,13 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                     let staged_file_ids = stage_cli_attachments(dal, attach).await?;
                     let eff_role = role.clone().unwrap_or(existing.sender_role);
                     let eff_sender = sender.clone().unwrap_or(existing.sender_name);
-                    let eff_body = body
-                        .as_deref()
-                        .map(normalize_cli_multiline)
-                        .unwrap_or(existing.body);
+                    let eff_body = if let Some(path) = body_file {
+                        read_cli_text_file(path)?
+                    } else {
+                        body.as_deref()
+                            .map(normalize_cli_multiline)
+                            .unwrap_or(existing.body)
+                    };
                     let msg = dal
                         .update_case_message(
                             *message_id,
@@ -2671,7 +2869,7 @@ mod tests {
         assert_eq!(case1.messages.len(), 1);
         assert_eq!(case1.messages[0].body, "Line 1\nLine 2");
 
-        // 8. Verify CLI audit logs
+        // 8. Verify CLI audit logs (case 2 created with --status Resolved --resolved-date must be atomic)
         let logs = dal.list_logs(50).await.unwrap();
         for expected_action in [
             "CREATE_SUPPORT_CASE",
@@ -2690,6 +2888,139 @@ mod tests {
                     .collect::<Vec<_>>()
             );
         }
+        assert!(
+            !logs.iter().any(|l| l.action == "UPDATE_SUPPORT_CASE" && l.entity_id == Some(2)),
+            "Atomic case create with --status Resolved --resolved-date must NOT emit a follow-up UPDATE_SUPPORT_CASE"
+        );
+
+        // 9. Windows-path-safe normalize_cli_multiline & --message-file / --body-file
+        assert_eq!(
+            normalize_cli_multiline(r"Checked C:\new\folder and \\nas01\netshare.\nService restarted"),
+            "Checked C:\\new\\folder and \\\\nas01\\netshare.\nService restarted"
+        );
+        assert_eq!(
+            normalize_cli_multiline(r"Check .\new\config.json\nDone"),
+            "Check .\\new\\config.json\nDone"
+        );
+        assert_eq!(
+            normalize_cli_multiline(r"Line 1\r\nLine 2"),
+            "Line 1\nLine 2"
+        );
+        let msg_file = temp_dir.join("case_msg.txt");
+        let body_file = temp_dir.join("case_reply.txt");
+        std::fs::write(&msg_file, "\u{feff}Path: C:\\new\\nginx\\conf\r\nSecond line").unwrap();
+        std::fs::write(&body_file, "UNC: \\\\nas01\\newshare\nLine B").unwrap();
+        let cli_create_file = Cli::try_parse_from([
+            "ec-crm",
+            "case",
+            "create",
+            "--customer-no",
+            "022",
+            "--title",
+            "File-based message test",
+            "--message-file",
+            &msg_file.to_string_lossy(),
+        ])
+        .unwrap();
+        execute_command(&cli_create_file, &dal).await.unwrap();
+        let case3 = dal.get_support_case_detail(3).await.unwrap();
+        assert_eq!(case3.messages[0].body, "Path: C:\\new\\nginx\\conf\nSecond line");
+
+        let cli_add_body_file = Cli::try_parse_from([
+            "ec-crm",
+            "case",
+            "add-message",
+            "--case-id",
+            "3",
+            "--sender",
+            "Alex",
+            "--body-file",
+            &body_file.to_string_lossy(),
+        ])
+        .unwrap();
+        execute_command(&cli_add_body_file, &dal).await.unwrap();
+        let case3 = dal.get_support_case_detail(3).await.unwrap();
+        assert_eq!(case3.messages[1].body, "UNC: \\\\nas01\\newshare\nLine B");
+
+        // 10. document update recalculates total_amount on --items-json and --discount
+        let cli_doc_create_1 = Cli::try_parse_from([
+            "ec-crm",
+            "document",
+            "create",
+            "--customer-no",
+            "022",
+            "--doc-type",
+            "Invoice",
+            "--description",
+            "Original Retainer",
+            "--qty",
+            "1",
+            "--unit",
+            "lot",
+            "--amount",
+            "3000",
+        ])
+        .unwrap();
+        execute_command(&cli_doc_create_1, &dal).await.unwrap();
+        let items_json_path = temp_dir.join("zero_items.json");
+        std::fs::write(
+            &items_json_path,
+            r#"[
+              {"description":"Item A","quantity":"1","unit":"lot","unit_price":"2500.00","discount_rate":"0"},
+              {"description":"Item B","quantity":"1","unit":"lot","unit_price":"500.00","discount_rate":"0"},
+              {"description":"Credit Offset","quantity":"1","unit":"lot","unit_price":"-3000.00","discount_rate":"0"}
+            ]"#,
+        )
+        .unwrap();
+        let cli_doc_update_zero = Cli::try_parse_from([
+            "ec-crm",
+            "document",
+            "update",
+            "--id",
+            "1",
+            "--items-json",
+            &items_json_path.to_string_lossy(),
+        ])
+        .unwrap();
+        execute_command(&cli_doc_update_zero, &dal).await.unwrap();
+        let doc1 = dal.get_document(1).await.unwrap();
+        assert_eq!(doc1.subtotal, Decimal::from_str("0.00").unwrap());
+        assert_eq!(doc1.total_amount, Decimal::from_str("0.00").unwrap());
+
+        let cli_doc_create_2 = Cli::try_parse_from([
+            "ec-crm",
+            "document",
+            "create",
+            "--customer-no",
+            "022",
+            "--doc-type",
+            "Invoice",
+            "--description",
+            "Discount Test",
+            "--qty",
+            "1",
+            "--unit",
+            "lot",
+            "--amount",
+            "3000",
+        ])
+        .unwrap();
+        execute_command(&cli_doc_create_2, &dal).await.unwrap();
+        let cli_doc_update_disc = Cli::try_parse_from([
+            "ec-crm",
+            "document",
+            "update",
+            "--id",
+            "2",
+            "--discount",
+            "500",
+        ])
+        .unwrap();
+        execute_command(&cli_doc_update_disc, &dal).await.unwrap();
+        let doc2 = dal.get_document(2).await.unwrap();
+        assert_eq!(doc2.subtotal, Decimal::from_str("3000.00").unwrap());
+        assert_eq!(doc2.discount_amount, Decimal::from_str("500.00").unwrap());
+        assert_eq!(doc2.total_amount, Decimal::from_str("2500.00").unwrap());
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

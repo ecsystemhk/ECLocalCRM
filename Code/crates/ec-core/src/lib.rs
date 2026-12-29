@@ -34,7 +34,7 @@ mod tests {
         assert!(status.ok);
         assert!(status.foreign_keys_enabled);
         assert!(status.table_count >= 20, "Expected at least 20 schema tables, found: {:?}", status.tables);
-        assert_eq!(status.backend_version, "V1.0.7");
+        assert_eq!(status.backend_version, "V1.0.8");
         assert_eq!(status.sql_revision, "REV006");
         assert!(status.quote_preview.starts_with("Q#"));
         assert!(status.invoice_preview.starts_with("INV#"));
@@ -1487,6 +1487,7 @@ mod tests {
                     estimated_days: Some(dec!(0.00)),
                     time_spent_hours: Some(dec!(1.20)),
                     opened_date: Some("2026-11-24".to_string()),
+                    resolved_date: None,
                     initial_message: Some("Initial client report".to_string()),
                     initial_sender_role: Some("Client".to_string()),
                     initial_sender_name: Some("Alex".to_string()),
@@ -3801,6 +3802,254 @@ mod tests {
             !split_inv_xml.contains("{{Notes}}"),
             "{{Notes}} placeholder must be removed"
         );
+    }
+
+    #[tokio::test]
+    async fn test_update_document_metadata_recalculates_total_and_preserves_metadata_only() {
+        let dal = setup_test_dal().await;
+        let client = dal
+            .create_client(
+                CreateClientInput {
+                    customer_no: Some("049".to_string()),
+                    company_name: "Northwind Credit Test Ltd".to_string(),
+                    contact_person: None,
+                    email: None,
+                    phone: None,
+                    billing_address: None,
+                    is_visible: Some(true),
+                    status: Some("Active".to_string()),
+                    notes: None,
+                    projects: None,
+                    case_pattern: None,
+                    payment_term: None,
+                    external_source: None,
+                    external_id: None,
+                },
+                ActorSource::Gui,
+            )
+            .await
+            .unwrap();
+
+        // 1. Replace items on a $3,000.00 invoice with items summing to $0.00 (2500 + 500 + (-3000))
+        let inv1 = dal
+            .create_document(
+                CreateDocumentInput {
+                    client_id: client.id,
+                    doc_type: "Invoice".to_string(),
+                    issue_date: "2026-12-29".to_string(),
+                    currency: Some("HKD".to_string()),
+                    discount_amount: Some(dec!(0.00)),
+                    items: vec![DocumentItemInput {
+                        item_code: None,
+                        description: "Original Service".to_string(),
+                        quantity: dec!(1.00),
+                        unit: "lot".to_string(),
+                        unit_price: dec!(3000.00),
+                        discount_rate: dec!(0.00),
+                    }],
+                    ..Default::default()
+                },
+                ActorSource::Cli,
+            )
+            .await
+            .unwrap();
+        assert_eq!(inv1.subtotal, dec!(3000.00));
+        assert_eq!(inv1.total_amount, dec!(3000.00));
+
+        let updated_zero = dal
+            .update_document_metadata(
+                inv1.id,
+                UpdateDocumentMetadataInput {
+                    issue_date: inv1.issue_date.clone(),
+                    status: inv1.status.clone(),
+                    total_amount: inv1.total_amount,
+                    items: Some(vec![
+                        DocumentItemInput {
+                            item_code: None,
+                            description: "Module A".to_string(),
+                            quantity: dec!(1.00),
+                            unit: "lot".to_string(),
+                            unit_price: dec!(2500.00),
+                            discount_rate: dec!(0.00),
+                        },
+                        DocumentItemInput {
+                            item_code: None,
+                            description: "Module B".to_string(),
+                            quantity: dec!(1.00),
+                            unit: "lot".to_string(),
+                            unit_price: dec!(500.00),
+                            discount_rate: dec!(0.00),
+                        },
+                        DocumentItemInput {
+                            item_code: None,
+                            description: "Credit Offset".to_string(),
+                            quantity: dec!(1.00),
+                            unit: "lot".to_string(),
+                            unit_price: dec!(-3000.00),
+                            discount_rate: dec!(0.00),
+                        },
+                    ]),
+                    ..Default::default()
+                },
+                ActorSource::Cli,
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated_zero.subtotal, dec!(0.00));
+        assert_eq!(updated_zero.total_amount, dec!(0.00));
+
+        // 2. Update discount_amount without changing items -> total_amount updates accordingly
+        let inv2 = dal
+            .create_document(
+                CreateDocumentInput {
+                    client_id: client.id,
+                    doc_type: "Invoice".to_string(),
+                    issue_date: "2026-12-29".to_string(),
+                    currency: Some("HKD".to_string()),
+                    discount_amount: Some(dec!(0.00)),
+                    items: vec![DocumentItemInput {
+                        item_code: None,
+                        description: "Consulting".to_string(),
+                        quantity: dec!(1.00),
+                        unit: "lot".to_string(),
+                        unit_price: dec!(3000.00),
+                        discount_rate: dec!(0.00),
+                    }],
+                    ..Default::default()
+                },
+                ActorSource::Cli,
+            )
+            .await
+            .unwrap();
+        let updated_disc = dal
+            .update_document_metadata(
+                inv2.id,
+                UpdateDocumentMetadataInput {
+                    issue_date: inv2.issue_date.clone(),
+                    status: inv2.status.clone(),
+                    total_amount: inv2.total_amount,
+                    discount_amount: Some(dec!(450.00)),
+                    items: None,
+                    ..Default::default()
+                },
+                ActorSource::Cli,
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated_disc.subtotal, dec!(3000.00));
+        assert_eq!(updated_disc.discount_amount, dec!(450.00));
+        assert_eq!(updated_disc.total_amount, dec!(2550.00));
+
+        // 3. Update only metadata (notes/reference/status) without touching items or discount -> total_amount preserved
+        let updated_meta = dal
+            .update_document_metadata(
+                inv2.id,
+                UpdateDocumentMetadataInput {
+                    issue_date: updated_disc.issue_date.clone(),
+                    status: "Sent".to_string(),
+                    total_amount: updated_disc.total_amount,
+                    reference: Some("PO-999".to_string()),
+                    notes: Some("Metadata only update".to_string()),
+                    discount_amount: None,
+                    items: None,
+                    ..Default::default()
+                },
+                ActorSource::Cli,
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated_meta.status, "Sent");
+        assert_eq!(updated_meta.reference.as_deref(), Some("PO-999"));
+        assert_eq!(updated_meta.total_amount, dec!(2550.00));
+    }
+
+    #[test]
+    fn test_resolve_client_folder_strips_trailing_parenthetical_project_notes() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "ec_folder_test_{}_{}",
+            std::process::id(),
+            nonce
+        ));
+        std::fs::create_dir_all(root.join("049.Northwind (PortalApp)")).unwrap();
+        std::fs::create_dir_all(root.join("003.Contoso")).unwrap();
+        std::fs::create_dir_all(root.join("Acme (ProjectX)")).unwrap();
+
+        let make_client = |customer_no: Option<&str>, company_name: &str| Client {
+            id: 1,
+            customer_no: customer_no.map(|s| s.to_string()),
+            customer_code: None,
+            company_name: company_name.to_string(),
+            contact_person: None,
+            email: None,
+            phone: None,
+            billing_address: None,
+            is_visible: true,
+            status: "Active".to_string(),
+            notes: None,
+            projects: vec![],
+            case_pattern: None,
+            payment_term: None,
+            external_source: None,
+            external_id: None,
+        };
+
+        let root_str = root.to_string_lossy();
+
+        // 1. "049.Northwind (PortalApp)" -> directory preserved, short name "Northwind"
+        let (dir49, short49) = crate::repositories::resolve_client_folder(
+            &root_str,
+            &make_client(Some("049"), "Northwind Tech Limited"),
+        );
+        assert_eq!(dir49, root.join("049.Northwind (PortalApp)"));
+        assert_eq!(short49, "Northwind");
+
+        // 2. "003.Contoso" -> short name "Contoso"
+        let (dir03, short03) = crate::repositories::resolve_client_folder(
+            &root_str,
+            &make_client(Some("003"), "Contoso Holdings"),
+        );
+        assert_eq!(dir03, root.join("003.Contoso"));
+        assert_eq!(short03, "Contoso");
+
+        // 3. No customer_no, matching "Acme (ProjectX)" via exact or base name -> dir preserved, short name "Acme"
+        let (dir_acme_exact, short_acme_exact) = crate::repositories::resolve_client_folder(
+            &root_str,
+            &make_client(None, "Acme (ProjectX)"),
+        );
+        assert_eq!(dir_acme_exact, root.join("Acme (ProjectX)"));
+        assert_eq!(short_acme_exact, "Acme");
+
+        let (dir_acme_base, short_acme_base) = crate::repositories::resolve_client_folder(
+            &root_str,
+            &make_client(None, "Acme"),
+        );
+        assert_eq!(dir_acme_base, root.join("Acme (ProjectX)"));
+        assert_eq!(short_acme_base, "Acme");
+
+        // 4. Non-trailing parentheses, plain name, and parens-only name -> unchanged
+        let (_, short_plain) = crate::repositories::resolve_client_folder(
+            &root_str,
+            &make_client(None, "Harbour Tech Ltd"),
+        );
+        assert_eq!(short_plain, "Harbour Tech Ltd");
+
+        let (_, short_mid) = crate::repositories::resolve_client_folder(
+            &root_str,
+            &make_client(None, "Harbour (HK) Ltd"),
+        );
+        assert_eq!(short_mid, "Harbour (HK) Ltd");
+
+        let (_, short_only_parens) = crate::repositories::resolve_client_folder(
+            &root_str,
+            &make_client(None, "(OnlyParens)"),
+        );
+        assert_eq!(short_only_parens, "(OnlyParens)");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

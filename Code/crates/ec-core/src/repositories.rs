@@ -2386,9 +2386,9 @@ impl DocumentRepository for SqliteDal {
         actor: ActorSource,
     ) -> CrmResult<Document> {
         let existing = self.get_document(id).await?;
-        let next_discount = input.discount_amount.unwrap_or(existing.discount_amount);
+        let next_discount = input.discount_amount.unwrap_or(existing.discount_amount).round_dp(2);
 
-        let new_subtotal = if let Some(ref new_items) = input.items {
+        let (new_subtotal, has_effective_items, items_changed) = if let Some(ref new_items) = input.items {
             sqlx::query("DELETE FROM document_items WHERE document_id = ?")
                 .bind(id)
                 .execute(&self.pool)
@@ -2423,15 +2423,50 @@ impl DocumentRepository for SqliteDal {
                 .execute(&self.pool)
                 .await?;
             }
+            let calc_sub = calc_sub.round_dp(2);
+            let changed = new_items.len() != existing.items.len()
+                || calc_sub != existing.subtotal.round_dp(2)
+                || new_items.iter().zip(existing.items.iter()).any(|(n, e)| {
+                    n.description.trim() != e.description.trim()
+                        || n.quantity.round_dp(4) != e.quantity.round_dp(4)
+                        || n.unit.trim() != e.unit.trim()
+                        || n.unit_price.round_dp(2) != e.unit_price.round_dp(2)
+                        || n.discount_rate.round_dp(2) != e.discount_rate.round_dp(2)
+                        || n.item_code
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            != e.item_code
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                });
             if new_items.is_empty() {
-                input.total_amount + next_discount
+                ((input.total_amount + next_discount).round_dp(2), false, changed)
             } else {
-                calc_sub
+                (calc_sub, true, changed)
             }
         } else if existing.items.is_empty() {
-            input.total_amount + next_discount
+            if next_discount != existing.discount_amount.round_dp(2)
+                && input.total_amount.round_dp(2) == existing.total_amount.round_dp(2)
+            {
+                (existing.subtotal.round_dp(2), false, false)
+            } else {
+                ((input.total_amount + next_discount).round_dp(2), false, false)
+            }
         } else {
-            existing.subtotal
+            (existing.subtotal.round_dp(2), true, false)
+        };
+
+        let discount_changed = next_discount != existing.discount_amount.round_dp(2);
+        let new_total_amount = if (has_effective_items && (items_changed || discount_changed))
+            || (!has_effective_items
+                && discount_changed
+                && input.total_amount.round_dp(2) == existing.total_amount.round_dp(2))
+        {
+            (new_subtotal - next_discount).max(Decimal::ZERO).round_dp(2)
+        } else {
+            input.total_amount.round_dp(2)
         };
 
         let next_due_date = match &input.due_date {
@@ -2448,7 +2483,7 @@ impl DocumentRepository for SqliteDal {
 
         let new_paid_amount = if existing.doc_type == "Invoice" {
             if input.status.trim() == "Paid" {
-                input.total_amount
+                new_total_amount
             } else if existing.status == "Paid" && input.status.trim() != "Paid" {
                 Decimal::ZERO
             } else {
@@ -2564,7 +2599,7 @@ impl DocumentRepository for SqliteDal {
         .bind(input.status.trim())
         .bind(fmt_dec(new_subtotal))
         .bind(fmt_dec(next_discount))
-        .bind(fmt_dec(input.total_amount))
+        .bind(fmt_dec(new_total_amount))
         .bind(fmt_dec(new_paid_amount))
         .bind(&next_terms_conditions)
         .bind(&input.notes)
@@ -2585,7 +2620,7 @@ impl DocumentRepository for SqliteDal {
         .await?;
 
         if existing.doc_type == "Invoice" {
-            if input.status.trim() == "Paid" && input.total_amount > Decimal::ZERO {
+            if input.status.trim() == "Paid" && new_total_amount > Decimal::ZERO {
                 let has_pay: Option<(i64,)> = sqlx::query_as("SELECT id FROM payments WHERE invoice_id = ? LIMIT 1")
                     .bind(id)
                     .fetch_optional(&self.pool)
@@ -2596,8 +2631,8 @@ impl DocumentRepository for SqliteDal {
                     )
                     .bind(id)
                     .bind(input.issue_date.trim())
-                    .bind(fmt_dec(input.total_amount))
-                    .bind(fmt_dec(input.total_amount))
+                    .bind(fmt_dec(new_total_amount))
+                    .bind(fmt_dec(new_total_amount))
                     .bind(&existing.doc_number)
                     .execute(&self.pool)
                     .await?;
@@ -5367,7 +5402,36 @@ fn sanitize_path_segment(raw: &str) -> String {
     }
 }
 
-fn resolve_client_folder(root_str: &str, client: &Client) -> (std::path::PathBuf, String) {
+fn strip_trailing_parenthetical_notes(raw: &str) -> String {
+    let mut cur = raw.trim();
+    while cur.ends_with(')') {
+        let mut depth: i32 = 0;
+        let mut match_open: Option<usize> = None;
+        for (idx, ch) in cur.char_indices().rev() {
+            if ch == ')' {
+                depth += 1;
+            } else if ch == '(' {
+                depth -= 1;
+                if depth == 0 {
+                    match_open = Some(idx);
+                    break;
+                }
+            }
+        }
+        if let Some(open_idx) = match_open {
+            let before = cur[..open_idx].trim_end();
+            if before.is_empty() {
+                break;
+            }
+            cur = before;
+        } else {
+            break;
+        }
+    }
+    cur.to_string()
+}
+
+pub(crate) fn resolve_client_folder(root_str: &str, client: &Client) -> (std::path::PathBuf, String) {
     let root = std::path::PathBuf::from(root_str);
     let sanitized_company = sanitize_path_segment(&client.company_name);
     let cust_no = client
@@ -5403,14 +5467,24 @@ fn resolve_client_folder(root_str: &str, client: &Client) -> (std::path::PathBuf
                 }
                 matched_dir = Some(path.clone());
             }
-        } else if let Some((name, path)) = dirs
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(&sanitized_company))
-        {
-            folder_short_name = name.clone();
-            matched_dir = Some(path.clone());
+        } else {
+            let target_base = strip_trailing_parenthetical_notes(&sanitized_company);
+            if let Some((name, path)) = dirs
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(&sanitized_company))
+                .or_else(|| {
+                    dirs.iter().find(|(name, _)| {
+                        strip_trailing_parenthetical_notes(name).eq_ignore_ascii_case(&target_base)
+                    })
+                })
+            {
+                folder_short_name = name.clone();
+                matched_dir = Some(path.clone());
+            }
         }
     }
+
+    folder_short_name = strip_trailing_parenthetical_notes(&folder_short_name);
 
     let out_dir = matched_dir.unwrap_or_else(|| {
         if let Some(no) = cust_no {
@@ -5889,14 +5963,26 @@ impl SupportCaseRepository for SqliteDal {
             .map(|s| s.to_string());
         let est_days = input.estimated_days.unwrap_or(Decimal::ZERO).round_dp(2);
         let time_spent = input.time_spent_hours.unwrap_or(Decimal::ZERO).round_dp(2);
+        let resolved_date = match input
+            .resolved_date
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(d) => Some(d.to_string()),
+            None if matches!(status.as_str(), "Resolved" | "Closed") => {
+                Some(chrono::Local::now().format("%Y-%m-%d").to_string())
+            }
+            None => None,
+        };
 
         let res = sqlx::query(
             r#"
             INSERT INTO support_cases (
                 case_number, client_id, project_name, title, category, priority, status,
-                reported_by, assigned_to, is_chargeable, estimated_days, time_spent_hours, opened_date,
+                reported_by, assigned_to, is_chargeable, estimated_days, time_spent_hours, opened_date, resolved_date,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'), datetime('now', 'localtime'))
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', 'localtime'), datetime('now', 'localtime'))
             "#,
         )
         .bind(&case_number)
@@ -5912,6 +5998,7 @@ impl SupportCaseRepository for SqliteDal {
         .bind(fmt_dec(est_days))
         .bind(fmt_dec(time_spent))
         .bind(&opened_date)
+        .bind(&resolved_date)
         .execute(&self.pool)
         .await?;
 
@@ -7317,6 +7404,7 @@ impl IntegrationRepository for SqliteDal {
                         estimated_days: None,
                         time_spent_hours: None,
                         opened_date: Some(today),
+                        resolved_date: None,
                         initial_message: msg,
                         initial_sender_role: Some("Client".to_string()),
                         initial_sender_name: Some(item.provider.to_uppercase()),

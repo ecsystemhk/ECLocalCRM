@@ -1,14 +1,15 @@
-## ECLocalCRM v1.0.7 (Open Core Community Edition)
+## ECLocalCRM v1.0.8 (Open Core Community Edition)
 
 **ECLocalCRM** is a local-first, privacy-first desktop CRM, billing, and document management application for IT consultancies, software agencies, and retainer-based service SMEs — built with **Tauri 2.x**, **React + TypeScript**, **Rust**, and **SQLite (WAL mode)**.
 
-### What's New in v1.0.7
-- **Full Support Case Headless CLI Parity (`ec-crm case`):**
-  - Extended `case create` with `--reported-by`, `--time-spent-hours`, `--opened-date`, `--resolved-date`, `--custom-case-number`, `--sender-role`, `--sender-name`, multiline `\n` normalization, and repeatable `--attach` (`<path>` or `<custom_name>=<path>`).
-  - Added `case update` (partial patch with `--clear-project-name`, `--chargeable <true|false>`, `--resolved-date`, and `--clear-resolved-date`).
-  - Added direct 2-step vault attachment staging (`--attach`) on `case create`, `case add-message`, and `case update-message` — no need to start `ec-crm serve`.
-  - Added `case update-message` and `case delete-message`, plus `get_case_message` on `SupportCaseRepository` and `--customer-no` / `--project-name` / `--only-chargeable` filters on `case list`.
-- **Includes v1.0.6 & v1.0.5 Highlights:** Split-run & bilingual-separator `Remarks` heading detection, sanitized test fixtures, custom-template `Remarks` static-text safeguard, structural inter-table paragraph keep-list, and structured MA invoice generation (`recurring_schedule_id`).
+### What's New in v1.0.8
+- **Document Total Recalculation (`update_document_metadata` & `ec-crm document update`):** Replacing line items (including negative credit offsets summing to `0.00`) or changing `discount_amount` now consistently recalculates `total_amount` using `rust_decimal` `(subtotal - discount_amount).max(0.00)`, while preserving `total_amount` on metadata-only edits.
+- **Clean Export Filenames (`resolve_client_folder`):** Trailing parenthetical project notes in client folder names (e.g. `049.Northwind (PortalApp)`) are now stripped from exported `.docx`/`.pdf` filenames (`Northwind`) while preserving the target directory path and keeping non-trailing or parens-only names intact.
+- **Support Case CLI Refinements (`ec-crm case`):**
+  - Added atomic `resolved_date` directly to `CreateSupportCaseInput` / `INSERT INTO support_cases` (no follow-up `UPDATE` call or extra audit row on `case create --status Resolved`).
+  - Added Windows-path-safe `normalize_cli_multiline` (preserving `C:\new\folder`, `\\nas01\netshare`, and `.\new\config.json\nDone`) plus verbatim `--message-file` (`case create`) and `--body-file` (`case add-message` / `update-message`) flags with BOM stripping.
+  - Added a 50 MB size check before staging CLI attachments in memory.
+- **Includes v1.0.7 & v1.0.6 Highlights:** Full Support Case CLI parity (`case update`, `case update-message`, `case delete-message`, direct `--attach` vault staging), split-run & bilingual-separator `Remarks` heading detection, and sanitized test fixtures.
 
 ### Core Feature Highlights
 - **Client Directory & 360° Hub:** Optional Customer NOs, project scopes, visibility filters, and a 2-step staged attachments vault.
