@@ -34,7 +34,7 @@ mod tests {
         assert!(status.ok);
         assert!(status.foreign_keys_enabled);
         assert!(status.table_count >= 20, "Expected at least 20 schema tables, found: {:?}", status.tables);
-        assert_eq!(status.backend_version, "V1.0.8");
+        assert_eq!(status.backend_version, "V1.0.9");
         assert_eq!(status.sql_revision, "REV006");
         assert!(status.quote_preview.starts_with("Q#"));
         assert!(status.invoice_preview.starts_with("INV#"));
@@ -3961,6 +3961,100 @@ mod tests {
         assert_eq!(updated_meta.status, "Sent");
         assert_eq!(updated_meta.reference.as_deref(), Some("PO-999"));
         assert_eq!(updated_meta.total_amount, dec!(2550.00));
+
+        // 4. Partly-paid invoice: lowering items preserves real partial payments and auto-promotes to Paid once covered
+        let inv_part = dal
+            .create_document(
+                CreateDocumentInput {
+                    client_id: client.id,
+                    doc_type: "Invoice".to_string(),
+                    issue_date: "2026-12-29".to_string(),
+                    currency: Some("HKD".to_string()),
+                    discount_amount: Some(dec!(0.00)),
+                    items: vec![DocumentItemInput {
+                        item_code: None,
+                        description: "Implementation".to_string(),
+                        quantity: dec!(1.00),
+                        unit: "lot".to_string(),
+                        unit_price: dec!(3000.00),
+                        discount_rate: dec!(0.00),
+                    }],
+                    ..Default::default()
+                },
+                ActorSource::Cli,
+            )
+            .await
+            .unwrap();
+        dal.record_payment(
+            inv_part.id,
+            RecordPaymentInput {
+                payment_date: "2026-12-29".to_string(),
+                amount: dec!(1000.00),
+                bank_charge: None,
+                net_amount: None,
+                payment_method: "FPS".to_string(),
+                reference_no: Some("FPS-PART-1".to_string()),
+                notes: Some("Partial deposit".to_string()),
+                generate_receipt: false,
+            },
+            ActorSource::Cli,
+        )
+        .await
+        .unwrap();
+
+        // Lower total to 2000.00 -> still Sent, 1000.00 payment preserved
+        let part_after_2k = dal
+            .update_document_metadata(
+                inv_part.id,
+                UpdateDocumentMetadataInput {
+                    issue_date: inv_part.issue_date.clone(),
+                    status: "Sent".to_string(),
+                    total_amount: inv_part.total_amount,
+                    items: Some(vec![DocumentItemInput {
+                        item_code: None,
+                        description: "Implementation (reduced)".to_string(),
+                        quantity: dec!(1.00),
+                        unit: "lot".to_string(),
+                        unit_price: dec!(2000.00),
+                        discount_rate: dec!(0.00),
+                    }]),
+                    ..Default::default()
+                },
+                ActorSource::Cli,
+            )
+            .await
+            .unwrap();
+        assert_eq!(part_after_2k.total_amount, dec!(2000.00));
+        assert_eq!(part_after_2k.paid_amount, dec!(1000.00));
+        assert_eq!(part_after_2k.status, "Sent");
+        assert_eq!(dal.list_document_payments(inv_part.id).await.unwrap().len(), 1);
+
+        // Lower total to 1000.00 -> payment now covers total, auto-promoted to Paid
+        let part_after_1k = dal
+            .update_document_metadata(
+                inv_part.id,
+                UpdateDocumentMetadataInput {
+                    issue_date: inv_part.issue_date.clone(),
+                    status: "Sent".to_string(),
+                    total_amount: part_after_2k.total_amount,
+                    items: Some(vec![DocumentItemInput {
+                        item_code: None,
+                        description: "Implementation (final)".to_string(),
+                        quantity: dec!(1.00),
+                        unit: "lot".to_string(),
+                        unit_price: dec!(1000.00),
+                        discount_rate: dec!(0.00),
+                    }]),
+                    ..Default::default()
+                },
+                ActorSource::Cli,
+            )
+            .await
+            .unwrap();
+        assert_eq!(part_after_1k.total_amount, dec!(1000.00));
+        assert_eq!(part_after_1k.paid_amount, dec!(1000.00));
+        assert_eq!(part_after_1k.status, "Paid");
+        assert_eq!(dal.list_document_payments(inv_part.id).await.unwrap().len(), 1);
     }
 
     #[test]
@@ -3977,6 +4071,9 @@ mod tests {
         std::fs::create_dir_all(root.join("049.Northwind (PortalApp)")).unwrap();
         std::fs::create_dir_all(root.join("003.Contoso")).unwrap();
         std::fs::create_dir_all(root.join("Acme (ProjectX)")).unwrap();
+        std::fs::create_dir_all(root.join("ABC Technology (HK)")).unwrap();
+        std::fs::create_dir_all(root.join("MultiCorp (ProjA)")).unwrap();
+        std::fs::create_dir_all(root.join("MultiCorp (ProjB)")).unwrap();
 
         let make_client = |customer_no: Option<&str>, company_name: &str| Client {
             id: 1,
@@ -4048,6 +4145,22 @@ mod tests {
             &make_client(None, "(OnlyParens)"),
         );
         assert_eq!(short_only_parens, "(OnlyParens)");
+
+        // 5. Cross-client isolation: "ABC Technology (China)" must NOT match "ABC Technology (HK)"
+        let (dir_abc_cn, short_abc_cn) = crate::repositories::resolve_client_folder(
+            &root_str,
+            &make_client(None, "ABC Technology (China)"),
+        );
+        assert_eq!(dir_abc_cn, root.join("ABC Technology (China)"));
+        assert_eq!(short_abc_cn, "ABC Technology");
+
+        // 6. Ambiguous base fallback: "MultiCorp" must NOT pick arbitrarily between (ProjA) and (ProjB)
+        let (dir_multi, short_multi) = crate::repositories::resolve_client_folder(
+            &root_str,
+            &make_client(None, "MultiCorp"),
+        );
+        assert_eq!(dir_multi, root.join("MultiCorp"));
+        assert_eq!(short_multi, "MultiCorp");
 
         let _ = std::fs::remove_dir_all(&root);
     }

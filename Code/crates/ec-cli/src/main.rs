@@ -848,7 +848,6 @@ fn read_cli_text_file(path: &std::path::Path) -> CrmResult<String> {
 }
 
 fn is_windows_path_backslash(s: &str, bs_pos: usize) -> bool {
-    let bytes = s.as_bytes();
     let tok_start = s[..bs_pos]
         .rfind(|c: char| c.is_whitespace())
         .map(|i| i + s[i..].chars().next().map(|ch| ch.len_utf8()).unwrap_or(1))
@@ -937,7 +936,6 @@ fn is_windows_path_backslash(s: &str, bs_pos: usize) -> bool {
         }
         i += 1;
     }
-    let _ = bytes;
     false
 }
 
@@ -1042,6 +1040,18 @@ fn parse_table_mode(mode: &str) -> CrmResult<(bool, bool)> {
 fn parse_cli_decimal(field_name: &str, raw: &str) -> CrmResult<Decimal> {
     Decimal::from_str(raw.trim())
         .map_err(|_| CrmError::Validation(format!("Invalid {}: '{}'", field_name, raw)))
+}
+
+fn validate_cli_case_role(raw: &str) -> CrmResult<String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "client" => Ok("Client".to_string()),
+        "staff" => Ok("Staff".to_string()),
+        "internalnote" | "internal_note" | "internal-note" => Ok("InternalNote".to_string()),
+        other => Err(CrmError::Validation(format!(
+            "Invalid --role '{}': expected Client, Staff, or InternalNote.",
+            other
+        ))),
+    }
 }
 
 async fn stage_cli_attachments(dal: &SqliteDal, specs: &[String]) -> CrmResult<Vec<String>> {
@@ -1615,38 +1625,6 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                 let eff_clear_appendix = *clear_appendix
                     || json_cfg.as_ref().and_then(|c| c.clear_appendix).unwrap_or(false);
 
-                let eff_discount_val = eff_discount
-                    .unwrap_or(existing.discount_amount)
-                    .round_dp(2);
-                let eff_total_amount = if let Some(ref new_items) = items {
-                    if !new_items.is_empty() {
-                        let calc_sub: Decimal = new_items
-                            .iter()
-                            .map(|it| {
-                                let factor =
-                                    Decimal::ONE - (it.discount_rate / Decimal::from(100));
-                                (it.quantity * it.unit_price * factor).round_dp(2)
-                            })
-                            .sum();
-                        (calc_sub.round_dp(2) - eff_discount_val)
-                            .max(Decimal::ZERO)
-                            .round_dp(2)
-                    } else {
-                        existing.total_amount
-                    }
-                } else if discount.is_some()
-                    || json_cfg
-                        .as_ref()
-                        .and_then(|c| c.discount_amount)
-                        .is_some()
-                {
-                    (existing.subtotal - eff_discount_val)
-                        .max(Decimal::ZERO)
-                        .round_dp(2)
-                } else {
-                    existing.total_amount
-                };
-
                 let updated = dal
                     .update_document_metadata(
                         *id,
@@ -1659,7 +1637,7 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                                 .clone()
                                 .or_else(|| json_cfg.as_ref().and_then(|c| c.status.clone()))
                                 .unwrap_or(existing.status),
-                            total_amount: eff_total_amount,
+                            total_amount: existing.total_amount,
                             notes: notes
                                 .as_deref()
                                 .map(normalize_cli_multiline)
@@ -2203,18 +2181,20 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_string);
-                    let eff_sender_role = sender_role
+                    let eff_sender_role = match sender_role
                         .as_deref()
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                        .unwrap_or_else(|| {
+                    {
+                        Some(r) => validate_cli_case_role(r)?,
+                        None => {
                             if clean_reported.is_some() {
                                 "Client".to_string()
                             } else {
                                 "Staff".to_string()
                             }
-                        });
+                        }
+                    };
                     let eff_sender_name = sender_name
                         .as_deref()
                         .map(str::trim)
@@ -2422,11 +2402,12 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                             .map(normalize_cli_multiline)
                             .unwrap_or_default()
                     };
+                    let eff_role = validate_cli_case_role(role)?;
                     let msg = dal
                         .add_case_message(
                             *case_id,
                             AddCaseMessageInput {
-                                sender_role: role.clone(),
+                                sender_role: eff_role,
                                 sender_name: sender.clone(),
                                 body: normalized_body,
                                 staged_file_ids,
@@ -2447,7 +2428,10 @@ async fn execute_command(cli: &Cli, dal: &SqliteDal) -> CrmResult<()> {
                 } => {
                     let existing = dal.get_case_message(*message_id).await?;
                     let staged_file_ids = stage_cli_attachments(dal, attach).await?;
-                    let eff_role = role.clone().unwrap_or(existing.sender_role);
+                    let eff_role = match role.as_deref() {
+                        Some(r) => validate_cli_case_role(r)?,
+                        None => existing.sender_role,
+                    };
                     let eff_sender = sender.clone().unwrap_or(existing.sender_name);
                     let eff_body = if let Some(path) = body_file {
                         read_cli_text_file(path)?
@@ -3021,6 +3005,26 @@ mod tests {
         assert_eq!(doc2.subtotal, Decimal::from_str("3000.00").unwrap());
         assert_eq!(doc2.discount_amount, Decimal::from_str("500.00").unwrap());
         assert_eq!(doc2.total_amount, Decimal::from_str("2500.00").unwrap());
+
+        // 11. Invalid sender_role must fail validation
+        let cli_bad_role = Cli::try_parse_from([
+            "ec-crm",
+            "case",
+            "add-message",
+            "--case-id",
+            "1",
+            "--sender",
+            "Alex",
+            "--role",
+            "BadRole",
+            "--body",
+            "Should fail",
+        ])
+        .unwrap();
+        assert!(matches!(
+            execute_command(&cli_bad_role, &dal).await,
+            Err(CrmError::Validation(_))
+        ));
 
         let _ = std::fs::remove_dir_all(&temp_dir);
     }

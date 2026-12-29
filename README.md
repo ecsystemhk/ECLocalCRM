@@ -29,7 +29,7 @@
 - **Bilingual Interface (`EN` / `繁體中文`)**
   - Full English and Traditional Chinese (`zh-HK`) localization with instant 1-click switching.
 - **Headless CLI for Automation & AI Agents (`ec-crm`)**
-  - Deterministic CLI with `--json` output and `--dry-run` previews running concurrently with the desktop GUI via SQLite WAL mode. See [CLI_GUIDE.md](CLI_GUIDE.md).
+  - Deterministic CLI with `--json` output and `--dry-run` simulation previews on recurring MA billing and man-day deductions, running concurrently with the desktop GUI via SQLite WAL mode. See [CLI_GUIDE.md](CLI_GUIDE.md).
 
 ---
 

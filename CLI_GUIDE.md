@@ -215,7 +215,8 @@ ec-crm --env production case add-message `
   --body "Deployed hotfix and verified UTF-8 BOM." `
   --attach "C:\path\to\verification.png"
 # For multi-paragraph notes containing Windows paths (e.g. C:\new\folder, \\nas01\share),
-# prefer --message-file (on case create) or --body-file (on add-message / update-message)
+# --message-file (on case create) or --body-file (on add-message / update-message) is the
+# deterministic, recommended route (reads UTF-8 verbatim, strips BOM, normalizes CRLF -> LF).
 ec-crm --env production case add-message `
   --case-id 1 `
   --sender "Alex" `

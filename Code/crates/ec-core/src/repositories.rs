@@ -2388,10 +2388,12 @@ impl DocumentRepository for SqliteDal {
         let existing = self.get_document(id).await?;
         let next_discount = input.discount_amount.unwrap_or(existing.discount_amount).round_dp(2);
 
+        let mut tx = self.pool.begin().await?;
+
         let (new_subtotal, has_effective_items, items_changed) = if let Some(ref new_items) = input.items {
             sqlx::query("DELETE FROM document_items WHERE document_id = ?")
                 .bind(id)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?;
             let mut calc_sub = Decimal::ZERO;
             for (idx, item) in new_items.iter().enumerate() {
@@ -2420,7 +2422,7 @@ impl DocumentRepository for SqliteDal {
                 .bind(fmt_dec(item.unit_price))
                 .bind(fmt_dec(item.discount_rate))
                 .bind(fmt_dec(line_total))
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?;
             }
             let calc_sub = calc_sub.round_dp(2);
@@ -2481,16 +2483,91 @@ impl DocumentRepository for SqliteDal {
             None => existing.due_date.clone(),
         };
 
+        let requested_status = input.status.trim();
         let new_paid_amount = if existing.doc_type == "Invoice" {
-            if input.status.trim() == "Paid" {
-                new_total_amount
-            } else if existing.status == "Paid" && input.status.trim() != "Paid" {
-                Decimal::ZERO
-            } else {
-                existing.paid_amount
+            if requested_status == "Paid" {
+                let non_auto_rows = sqlx::query(
+                    "SELECT CAST(amount AS TEXT) AS amount FROM payments WHERE invoice_id = ? AND COALESCE(notes, '') NOT IN ('Auto-recorded on status Paid', 'Recorded on status Paid')",
+                )
+                .bind(id)
+                .fetch_all(&mut *tx)
+                .await?;
+                let non_auto_paid: Decimal = non_auto_rows
+                    .iter()
+                    .map(|r| parse_dec(&r.get::<String, _>("amount")).round_dp(2))
+                    .sum::<Decimal>()
+                    .round_dp(2);
+                let shortfall = (new_total_amount.max(Decimal::ZERO) - non_auto_paid)
+                    .max(Decimal::ZERO)
+                    .round_dp(2);
+                let existing_auto: Option<(i64,)> = sqlx::query_as(
+                    "SELECT id FROM payments WHERE invoice_id = ? AND notes IN ('Auto-recorded on status Paid', 'Recorded on status Paid') ORDER BY id DESC LIMIT 1",
+                )
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if shortfall > Decimal::ZERO {
+                    if let Some((auto_id,)) = existing_auto {
+                        sqlx::query(
+                            "UPDATE payments SET amount = ?, net_amount = ? WHERE id = ?",
+                        )
+                        .bind(fmt_dec(shortfall))
+                        .bind(fmt_dec(shortfall))
+                        .bind(auto_id)
+                        .execute(&mut *tx)
+                        .await?;
+                    } else {
+                        sqlx::query(
+                            "INSERT INTO payments (invoice_id, payment_date, amount, bank_charge, net_amount, payment_method, reference_no, notes) VALUES (?, ?, ?, '0.00', ?, 'Bank Transfer / Cheque', ?, 'Auto-recorded on status Paid')",
+                        )
+                        .bind(id)
+                        .bind(input.issue_date.trim())
+                        .bind(fmt_dec(shortfall))
+                        .bind(fmt_dec(shortfall))
+                        .bind(&existing.doc_number)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
+                } else if existing_auto.is_some() {
+                    sqlx::query(
+                        "DELETE FROM payments WHERE invoice_id = ? AND notes IN ('Auto-recorded on status Paid', 'Recorded on status Paid')",
+                    )
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            } else if requested_status != "Void" {
+                sqlx::query(
+                    "DELETE FROM payments WHERE invoice_id = ? AND notes IN ('Auto-recorded on status Paid', 'Recorded on status Paid')",
+                )
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
             }
+            let pay_rows =
+                sqlx::query("SELECT CAST(amount AS TEXT) AS amount FROM payments WHERE invoice_id = ?")
+                    .bind(id)
+                    .fetch_all(&mut *tx)
+                    .await?;
+            pay_rows
+                .iter()
+                .map(|r| parse_dec(&r.get::<String, _>("amount")).round_dp(2))
+                .sum::<Decimal>()
+                .round_dp(2)
         } else {
             existing.paid_amount
+        };
+
+        let effective_status = if existing.doc_type == "Invoice"
+            && (items_changed || discount_changed)
+            && matches!(requested_status, "Draft" | "Sent" | "Overdue")
+            && !matches!(existing.status.as_str(), "Paid" | "Void" | "Superseded")
+            && new_paid_amount > Decimal::ZERO
+            && new_paid_amount >= new_total_amount
+        {
+            "Paid"
+        } else {
+            requested_status
         };
 
         let next_ref = match &input.reference {
@@ -2596,7 +2673,7 @@ impl DocumentRepository for SqliteDal {
         )
         .bind(input.issue_date.trim())
         .bind(&next_due_date)
-        .bind(input.status.trim())
+        .bind(effective_status)
         .bind(fmt_dec(new_subtotal))
         .bind(fmt_dec(next_discount))
         .bind(fmt_dec(new_total_amount))
@@ -2616,34 +2693,10 @@ impl DocumentRepository for SqliteDal {
         .bind(next_recurring_schedule_id)
         .bind(if next_settled_by_mandays { 1_i64 } else { 0_i64 })
         .bind(id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
 
-        if existing.doc_type == "Invoice" {
-            if input.status.trim() == "Paid" && new_total_amount > Decimal::ZERO {
-                let has_pay: Option<(i64,)> = sqlx::query_as("SELECT id FROM payments WHERE invoice_id = ? LIMIT 1")
-                    .bind(id)
-                    .fetch_optional(&self.pool)
-                    .await?;
-                if has_pay.is_none() {
-                    sqlx::query(
-                        "INSERT INTO payments (invoice_id, payment_date, amount, bank_charge, net_amount, payment_method, reference_no, notes) VALUES (?, ?, ?, '0.00', ?, 'bank_or_cheque', ?, 'Auto-recorded on status Paid')",
-                    )
-                    .bind(id)
-                    .bind(input.issue_date.trim())
-                    .bind(fmt_dec(new_total_amount))
-                    .bind(fmt_dec(new_total_amount))
-                    .bind(&existing.doc_number)
-                    .execute(&self.pool)
-                    .await?;
-                }
-            } else if input.status.trim() != "Paid" {
-                sqlx::query("DELETE FROM payments WHERE invoice_id = ?")
-                    .bind(id)
-                    .execute(&self.pool)
-                    .await?;
-            }
-        }
+        tx.commit().await?;
 
         let updated = self.get_document(id).await?;
         self.record_log(
@@ -5472,14 +5525,20 @@ pub(crate) fn resolve_client_folder(root_str: &str, client: &Client) -> (std::pa
             if let Some((name, path)) = dirs
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case(&sanitized_company))
-                .or_else(|| {
-                    dirs.iter().find(|(name, _)| {
-                        strip_trailing_parenthetical_notes(name).eq_ignore_ascii_case(&target_base)
-                    })
-                })
             {
                 folder_short_name = name.clone();
                 matched_dir = Some(path.clone());
+            } else if sanitized_company.eq_ignore_ascii_case(&target_base) {
+                let base_matches: Vec<&(String, std::path::PathBuf)> = dirs
+                    .iter()
+                    .filter(|(name, _)| {
+                        strip_trailing_parenthetical_notes(name).eq_ignore_ascii_case(&target_base)
+                    })
+                    .collect();
+                if base_matches.len() == 1 {
+                    folder_short_name = base_matches[0].0.clone();
+                    matched_dir = Some(base_matches[0].1.clone());
+                }
             }
         }
     }
@@ -5861,6 +5920,22 @@ impl SqliteDal {
     }
 }
 
+fn normalize_support_sender_role(raw: &str, default_role: &str) -> CrmResult<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(default_role.to_string());
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "client" => Ok("Client".to_string()),
+        "staff" => Ok("Staff".to_string()),
+        "internalnote" | "internal_note" | "internal-note" => Ok("InternalNote".to_string()),
+        other => Err(CrmError::Validation(format!(
+            "Invalid sender_role '{}': expected Client, Staff, or InternalNote",
+            other
+        ))),
+    }
+}
+
 #[async_trait]
 impl SupportCaseRepository for SqliteDal {
     async fn create_support_case(
@@ -6011,13 +6086,10 @@ impl SupportCaseRepository for SqliteDal {
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string());
         if initial_body.is_some() || !input.staged_file_ids.is_empty() {
-            let role = input
-                .initial_sender_role
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Client")
-                .to_string();
+            let role = normalize_support_sender_role(
+                input.initial_sender_role.as_deref().unwrap_or(""),
+                "Client",
+            )?;
             let sender = input
                 .initial_sender_name
                 .as_deref()
@@ -6289,13 +6361,9 @@ impl SupportCaseRepository for SqliteDal {
             return Err(CrmError::Validation("Message body or attachment is required".into()));
         }
         let final_body = if body.is_empty() { "Attached files" } else { body };
-        let role = if input.sender_role.trim().is_empty() {
-            "Staff"
-        } else {
-            input.sender_role.trim()
-        };
+        let role = normalize_support_sender_role(&input.sender_role, "Staff")?;
         let sender = if input.sender_name.trim().is_empty() {
-            role
+            role.as_str()
         } else {
             input.sender_name.trim()
         };
@@ -6304,7 +6372,7 @@ impl SupportCaseRepository for SqliteDal {
             "INSERT INTO support_case_messages (case_id, sender_role, sender_name, body, created_at) VALUES (?, ?, ?, ?, datetime('now', 'localtime'))",
         )
         .bind(case_id)
-        .bind(role)
+        .bind(&role)
         .bind(sender)
         .bind(final_body)
         .execute(&self.pool)
@@ -6460,13 +6528,9 @@ impl SupportCaseRepository for SqliteDal {
             ));
         }
         let final_body = if body.is_empty() { "Attached files" } else { body };
-        let role = if input.sender_role.trim().is_empty() {
-            "Staff"
-        } else {
-            input.sender_role.trim()
-        };
+        let role = normalize_support_sender_role(&input.sender_role, "Staff")?;
         let sender = if input.sender_name.trim().is_empty() {
-            role
+            role.as_str()
         } else {
             input.sender_name.trim()
         };
@@ -6474,7 +6538,7 @@ impl SupportCaseRepository for SqliteDal {
         sqlx::query(
             "UPDATE support_case_messages SET sender_role = ?, sender_name = ?, body = ? WHERE id = ?",
         )
-        .bind(role)
+        .bind(&role)
         .bind(sender)
         .bind(final_body)
         .bind(message_id)

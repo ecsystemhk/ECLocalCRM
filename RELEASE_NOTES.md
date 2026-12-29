@@ -1,15 +1,15 @@
-## ECLocalCRM v1.0.8 (Open Core Community Edition)
+## ECLocalCRM v1.0.9 (Open Core Community Edition)
 
 **ECLocalCRM** is a local-first, privacy-first desktop CRM, billing, and document management application for IT consultancies, software agencies, and retainer-based service SMEs — built with **Tauri 2.x**, **React + TypeScript**, **Rust**, and **SQLite (WAL mode)**.
 
-### What's New in v1.0.8
-- **Document Total Recalculation (`update_document_metadata` & `ec-crm document update`):** Replacing line items (including negative credit offsets summing to `0.00`) or changing `discount_amount` now consistently recalculates `total_amount` using `rust_decimal` `(subtotal - discount_amount).max(0.00)`, while preserving `total_amount` on metadata-only edits.
-- **Clean Export Filenames (`resolve_client_folder`):** Trailing parenthetical project notes in client folder names (e.g. `049.Northwind (PortalApp)`) are now stripped from exported `.docx`/`.pdf` filenames (`Northwind`) while preserving the target directory path and keeping non-trailing or parens-only names intact.
-- **Support Case CLI Refinements (`ec-crm case`):**
-  - Added atomic `resolved_date` directly to `CreateSupportCaseInput` / `INSERT INTO support_cases` (no follow-up `UPDATE` call or extra audit row on `case create --status Resolved`).
-  - Added Windows-path-safe `normalize_cli_multiline` (preserving `C:\new\folder`, `\\nas01\netshare`, and `.\new\config.json\nDone`) plus verbatim `--message-file` (`case create`) and `--body-file` (`case add-message` / `update-message`) flags with BOM stripping.
-  - Added a 50 MB size check before staging CLI attachments in memory.
-- **Includes v1.0.7 & v1.0.6 Highlights:** Full Support Case CLI parity (`case update`, `case update-message`, `case delete-message`, direct `--attach` vault staging), split-run & bilingual-separator `Remarks` heading detection, and sanitized test fixtures.
+### What's New in v1.0.9
+- **Export-Folder Cross-Client Isolation (`resolve_client_folder`):** Restricted the stripped-name folder fallback (for clients without a `customer_no`) so it runs only when the client's own name has no trailing parenthetical note and exactly one directory matches that base name — preventing clients like `ABC Technology (China)` from landing in `ABC Technology (HK)`.
+- **Transactional Partial-Payment Preservation (`update_document_metadata`):** Wrapped item/payment/document updates in a SQLite transaction, restricted auto-payment cleanup strictly to `'Auto-recorded on status Paid'` / `'Recorded on status Paid'` rows (preserving real partial payments when editing non-`Paid` invoices), re-summed `paid_amount` from `payments`, and auto-promoted active partly-paid invoices to `Paid` once revised totals are fully covered.
+- **Single Source of Truth & Role Validation (`ec-cli` & `ec-core`):**
+  - Removed duplicate `total_amount` recalculation from `ec-cli document update` so `SqliteDal::update_document_metadata` owns it (preserving manual total overrides when items/discount are unchanged).
+  - Validated Support Case `sender_role` (`Client`, `Staff`, `InternalNote`) across `create_support_case`, `add_case_message`, `update_case_message`, and `ec-cli case`.
+  - Documented `--message-file` / `--body-file` as the deterministic route for multiline Windows-path text and clarified `--dry-run` scope in `README.md`.
+- **Includes v1.0.8 & v1.0.7 Highlights:** Document total recalculation on item/discount edits, clean export filenames, atomic `resolved_date` on `case create`, full Support Case CLI parity, and 50 MB CLI attachment check.
 
 ### Core Feature Highlights
 - **Client Directory & 360° Hub:** Optional Customer NOs, project scopes, visibility filters, and a 2-step staged attachments vault.
