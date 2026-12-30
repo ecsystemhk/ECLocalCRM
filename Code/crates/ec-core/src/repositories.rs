@@ -2518,7 +2518,7 @@ impl DocumentRepository for SqliteDal {
                         .await?;
                     } else {
                         sqlx::query(
-                            "INSERT INTO payments (invoice_id, payment_date, amount, bank_charge, net_amount, payment_method, reference_no, notes) VALUES (?, ?, ?, '0.00', ?, 'Bank Transfer / Cheque', ?, 'Auto-recorded on status Paid')",
+                            "INSERT INTO payments (invoice_id, payment_date, amount, bank_charge, net_amount, payment_method, reference_no, notes) VALUES (?, ?, ?, '0.00', ?, 'bank_or_cheque', ?, 'Auto-recorded on status Paid')",
                         )
                         .bind(id)
                         .bind(input.issue_date.trim())

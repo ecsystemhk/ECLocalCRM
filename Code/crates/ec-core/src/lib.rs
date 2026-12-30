@@ -34,7 +34,7 @@ mod tests {
         assert!(status.ok);
         assert!(status.foreign_keys_enabled);
         assert!(status.table_count >= 20, "Expected at least 20 schema tables, found: {:?}", status.tables);
-        assert_eq!(status.backend_version, "V1.0.9");
+        assert_eq!(status.backend_version, "V1.0.10");
         assert_eq!(status.sql_revision, "REV006");
         assert!(status.quote_preview.starts_with("Q#"));
         assert!(status.invoice_preview.starts_with("INV#"));
@@ -4055,6 +4055,30 @@ mod tests {
         assert_eq!(part_after_1k.paid_amount, dec!(1000.00));
         assert_eq!(part_after_1k.status, "Paid");
         assert_eq!(dal.list_document_payments(inv_part.id).await.unwrap().len(), 1);
+
+        // 5. Auto-recorded status-Paid shortfall payment must use canonical code "bank_or_cheque"
+        let inv2_paid = dal
+            .update_document_metadata(
+                inv2.id,
+                UpdateDocumentMetadataInput {
+                    issue_date: updated_meta.issue_date.clone(),
+                    status: "Paid".to_string(),
+                    total_amount: updated_meta.total_amount,
+                    reference: updated_meta.reference.clone(),
+                    notes: updated_meta.notes.clone(),
+                    discount_amount: None,
+                    items: None,
+                    ..Default::default()
+                },
+                ActorSource::Cli,
+            )
+            .await
+            .unwrap();
+        assert_eq!(inv2_paid.status, "Paid");
+        let inv2_pmts = dal.list_document_payments(inv2.id).await.unwrap();
+        assert_eq!(inv2_pmts.len(), 1);
+        assert_eq!(inv2_pmts[0].amount, dec!(2550.00));
+        assert_eq!(inv2_pmts[0].payment_method, "bank_or_cheque");
     }
 
     #[test]

@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.9"
+version = "1.0.10"
 edition = "2021"
 authors = ["EC IT-System Limited"]
 license = "MPL-2.0"
